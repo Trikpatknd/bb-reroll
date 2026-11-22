@@ -21,7 +21,12 @@ PYPY_URL = "https://downloads.python.org/pypy/%s.zip" % PYPY_NAME
 PYPY_SHA256 = "cba5f9e9543c679ea5d31b6c81b7a6667d836e3c18bf3eb6cb8c72147f829896"     # pypy.org/checksums.html
 FOLDER = "bb_reroll_pypy"
 # Parts of PyPy no search reads. The licence stays: pypy\LICENSE.
-LEFT_OUT = ("Lib/test/", "Lib/idlelib/", "Lib/turtledemo/", "Lib/tkinter/", "tcl/", "include/", "libs/")
+# Nexus Mods quarantines uploads with archives inside (ensurepip's .whl files) and holds script files (.bat, .ps1: venv,
+# ctypes/macholib) for review, so these stay out too. Of PyPy's exes only pypy3.exe is used (bbreroll/pypy_addon.py).
+LEFT_OUT = ("Lib/test/", "Lib/idlelib/", "Lib/turtledemo/", "Lib/tkinter/", "Lib/_tkinter/", "Lib/ensurepip/",
+            "Lib/venv/", "Lib/ctypes/macholib/", "tcl/", "include/", "libs/")
+LEFT_OUT_FILES = ("pypy.exe", "pypyw.exe", "pypy3.11.exe", "pypy3.11w.exe", "python.exe", "pythonw.exe", "python3.exe",
+                  "python3.11.exe")
 BBSEED_SUFFIXES = (".py", ".json")
 
 
@@ -54,7 +59,7 @@ def build(pypy_zip, out_dir, source=ROOT):
             raise ValueError("%s has no LICENSE" % pypy_zip)
         for name in names:
             inner = name[len(prefix):]
-            if not inner.startswith(LEFT_OUT):
+            if not inner.startswith(LEFT_OUT) and inner not in LEFT_OUT_FILES:
                 out.writestr("%s/pypy/%s" % (FOLDER, inner), pypy.read(name))
         bbseed = Path(source) / "bbseed"
         for path in sorted(bbseed.rglob("*")):

@@ -175,9 +175,27 @@ def load_tool():
 def fake_pypy_zip(tool, path, licence=True):
     prefix = tool.PYPY_NAME + "/"
     with zipfile.ZipFile(path, "w") as z:
-        for name in ("pypy3.exe", "libpypy3.11-c.dll", "Lib/os.py", "Lib/test/big.py", "tcl/x.tcl") + (("LICENSE",) if licence else ()):
+        for name in ("pypy3.exe", "libpypy3.11-c.dll", "Lib/os.py", "Lib/test/big.py", "tcl/x.tcl") + NEXUS_HELD + (
+                ("LICENSE",) if licence else ()):
             z.writestr(prefix + name, "x")
     return path
+
+
+# Files of the real PyPy zip that Nexus Mods would quarantine or hold (archives inside, scripts) or that no search uses.
+NEXUS_HELD = ("Lib/ensurepip/_bundled/pip-24.0-py3-none-any.whl", "Lib/venv/scripts/nt/activate.bat",
+              "Lib/venv/scripts/common/Activate.ps1", "Lib/ctypes/macholib/fetch_macholib.bat", "Lib/_tkinter/tk86t.dll",
+              "python.exe", "pythonw.exe", "pypyw.exe", "pypy3.11.exe")
+
+
+@pytest.mark.core
+def test_the_tool_leaves_out_archives_scripts_and_unused_exes(tmp_path, monkeypatch):
+    tool = load_tool()
+    pypy = fake_pypy_zip(tool, tmp_path / "pypy.zip")
+    monkeypatch.setattr(tool, "PYPY_SHA256", tool.sha256(pypy))
+    with zipfile.ZipFile(tool.build(pypy, tmp_path)) as z:
+        names = z.namelist()
+    assert not [n for n in names if n.endswith((".whl", ".zip", ".7z", ".bat", ".ps1", ".dll")) and "libpypy" not in n]
+    assert [n for n in names if n.endswith(".exe")] == ["bb_reroll_pypy/pypy/pypy3.exe"]
 
 
 @pytest.mark.core
