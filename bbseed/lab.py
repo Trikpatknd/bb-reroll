@@ -24,7 +24,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import gamedata, mapgen, profiles
+from . import gamedata, legends_ids, mapgen, profiles
 from .engine import Engine
 from .sq import runtime as R
 from .sq.runtime import NativeFn, SqError, SqTable, call, tostring
@@ -317,17 +317,22 @@ class Lab:
 
     # ------------------------------------------------------------------ origins
     def origins(self):
-        """Origins the new-campaign menu offers: list of (script name, scenario id, title)."""
-        mgr = R.get(self.eng.root.get("Const"), "ScenarioManager")
-        out = []
-        for s in R.get(R.get(mgr, "m"), "Scenarios"):
-            out.append((s.get("ClassName"), call(R.get(s, "getID"), s, ()), tostring(R.get(R.get(s, "m"), "Name"))))
-        return out
+        """Origins the new-campaign menu offers: list of (script name, scenario id, title). The script name is the newest
+        one (legends_ids): the one every setup has for this origin."""
+        return [(legends_ids.scenario(s.get("ClassName")), call(R.get(s, "getID"), s, ()),
+                 tostring(R.get(R.get(s, "m"), "Name"))) for s in self._offered()]
+
+    def _offered(self):
+        return R.get(R.get(R.get(self.eng.root.get("Const"), "ScenarioManager"), "m"), "Scenarios")
 
     def scenario(self, origin):
+        """The origin object for a script name, the newest one or the one this game has (or a scenario id)."""
         s = self._scenarios.get(origin)
         if s is None:
-            s = self._scenarios[origin] = self.world.scenario(origin)
+            newest = legends_ids.scenario(origin)
+            script = next((o.get("ClassName") for o in self._offered()
+                           if legends_ids.scenario(o.get("ClassName")) == newest), origin)
+            s = self._scenarios[origin] = self.world.scenario(script)
         return s
 
     def info(self):
@@ -655,14 +660,15 @@ class Lab:
         return self.deserters_start(seed, n, fort_xy, size, fresh)["roster"]
 
     def _bro(self, t):
+        """One recruit of _REPORT as plain data. Trait and background ids are the newest ones (legends_ids)."""
         talents = t.get("talents")
         return {
             "name": t.get("name"),
-            "background": t.get("background"),
+            "background": legends_ids.background(t.get("background")),
             "background_name": t.get("background_name"),
             "level": t.get("level"),
             "stars": {short: talents[i] for short, i in self.attr_index.items()},
-            "traits": list(t.get("traits")),
+            "traits": [legends_ids.trait(trait) for trait in t.get("traits")],
             "trait_names": list(t.get("trait_names")),
             "gear": list(t.get("gear")),
             "base": dict(zip(STAT_ORDER, t.get("base_stats"))),

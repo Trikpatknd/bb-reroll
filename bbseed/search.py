@@ -44,6 +44,7 @@ import sys
 import time
 import traceback
 
+from . import legends_ids
 from .nearness import differences as near_differences, distance as near_distance, slot_distance
 
 STATS = ("hp", "fat", "res", "init", "msk", "rsk", "mdf", "rdf")
@@ -74,15 +75,16 @@ def parse_tiers(spec):
 
 
 def _trait(t):
-    return t[6:] if t.startswith("trait.") else t
+    """"trait.legend_heavy" or "legend_heavy" -> "legend_lumbering": without the prefix, the newest id."""
+    return legends_ids.trait(t[6:] if t.startswith("trait.") else t)
 
 
 ANY_BROTHER = "any"         # the backgrounds row that at least one recruit must meet
 
 
 def background_id(b):
-    """"hedge_knight" or "background.hedge_knight" -> "background.hedge_knight" (the game's id)."""
-    return b if b.startswith("background.") else "background." + b
+    """"hedge_knight" or "background.hedge_knight" -> "background.hedge_knight" (the game's id, the newest one)."""
+    return legends_ids.background(b if b.startswith("background.") else "background." + b)
 
 
 MAP_KEYS = ("ports", "ports_south", "ports_north", "north_band", "towns")
@@ -473,10 +475,10 @@ def _stop_slots(criteria, final_from):
 
 def _final_from(profile, origin):
     """The catalog's first slot from which on this origin's brothers are final; None when it is not known (no catalog yet, a
-    mod's origin it does not hold): then no seed stops early."""
+    mod's origin it does not hold): then no seed stops early. The catalog has the origins under their newest script names."""
     try:
         from . import catalog
-        found = (catalog.load(profile) or {}).get("talents", {}).get(origin) or {}
+        found = (catalog.load(profile) or {}).get("talents", {}).get(legends_ids.scenario(origin)) or {}
     except Exception:           # (the search works without it, only slower)
         return None
     return found.get("final_from")

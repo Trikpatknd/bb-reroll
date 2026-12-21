@@ -26,6 +26,7 @@ recruit's final background is the one that call picked, the list is the slot's w
 that seed (an origin that picks from different lists on different seeds, like Legends' Random
 Party with its rare second list, shows each list only on the seeds that used it).
 """
+from . import legends_ids
 from .sq.runtime import tostring
 
 STATS = ("hp", "fat", "res", "init", "msk", "rsk", "mdf", "rdf")
@@ -247,8 +248,8 @@ class TalentWatch:
         new = [s for s in scripts if s not in self._ids]
         if new:
             for script, bid, name in self._names.invoke(self.lab.eng.root, (new,)):
-                self._ids[tostring(script)] = tostring(bid)
-                self.names.setdefault(tostring(bid), _plain_name(tostring(name)))
+                bid = self._ids[tostring(script)] = legends_ids.background(tostring(bid))
+                self.names.setdefault(bid, _plain_name(tostring(name)))
         return [self._ids[s] for s in scripts]
 
     def roll(self, seed, origin, loop=None, stop_after=None):
@@ -267,7 +268,7 @@ class TalentWatch:
                      for c in bro_calls]
             out.append(analyse(plain, bro["stars"], index))
             pool = None
-            if pick is not None and pick[0] is not None and tostring(pick[1]) == bro["background"]:
+            if pick is not None and pick[0] is not None and legends_ids.background(tostring(pick[1])) == bro["background"]:
                 pool = self._pool([tostring(s) for s in pick[0]])
             pools.append(pool)
             self.names.setdefault(bro["background"], _plain_name(bro["background_name"] or bro["background"]))
