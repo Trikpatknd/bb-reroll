@@ -3,8 +3,9 @@ map_line) on hand-made map summaries: no game needed. In a summary, high y is no
 import pytest
 
 from bbreroll import map_conditions as M
-from bbseed import mapgen
+from bbseed import legends_options, mapgen
 
+L19, L20 = "19.4.22", "20.0.9"           # the limits differ
 ZERO_TOWNS = {"city_state": 0, "military": 0, "size1": 0, "size2": 0, "size3": 0}
 
 
@@ -137,14 +138,15 @@ def test_town_type_labels():
 
 @pytest.mark.core
 def test_limits_at_the_default_map_options():
-    assert M.limits(None) == M.limits({}) == M.limits(dict(M.MAP_OPTION_DEFAULTS)) == {
+    defaults = legends_options.defaults(legends_options.map_options(L19))
+    assert M.limits(None, legends=L19) == M.limits({}, legends=L19) == M.limits(defaults, legends=L19) == {
         "ports": 23, "ports_south": 3, "ports_north": 20,
         "towns": {"city_state": 3, "military": 6, "size1": 9, "size2": 9, "size3": 10}}
 
 
 @pytest.mark.core
 def test_limits_at_settlements_27():
-    assert M.limits({"Settlements": 27}) == {
+    assert M.limits({"Settlements": 27}, legends=L19) == {
         "ports": 32, "ports_south": 3, "ports_north": 29,
         "towns": {"city_state": 3, "military": 9, "size1": 15, "size2": 15, "size3": 16}}
 
@@ -153,7 +155,7 @@ def test_limits_at_settlements_27():
 def test_the_most_towns_per_settlements_value():
     """The placement calls of Legends' buildSettlements for Settlements 19..27, as counted in map-search Task 5: the
     port limit is the town count (every list can make a port), southern + northern ports are all of them."""
-    most = [M.limits({"Settlements": s}) for s in range(19, 28)]
+    most = [M.limits({"Settlements": s}, legends=L19) for s in range(19, 28)]
     assert [m["ports"] for m in most] == [23, 23, 26, 26, 27, 28, 29, 30, 32]
     assert all(m["ports_south"] + m["ports_north"] == m["ports"] for m in most)
     # the size limits share the random calls: their sum is more than the town count
@@ -161,17 +163,50 @@ def test_the_most_towns_per_settlements_value():
 
 
 @pytest.mark.core
-def test_only_settlements_changes_the_limits():
+def test_only_settlements_changes_the_limits_of_legends_19():
     others = {"LandRatio": 70, "Water": 28, "Snowline": 75, "Factions": 6, "StackCitadels": True,
               "AllTradeLocations": True}
-    assert M.limits(others) == M.limits(None)
-    assert M.limits(dict(others, Settlements="24")) == M.limits({"Settlements": 24})
+    assert M.limits(others, legends=L19) == M.limits(None, legends=L19)
+    assert M.limits(dict(others, Settlements="24"), legends=L19) == M.limits({"Settlements": 24}, legends=L19)
+
+
+@pytest.mark.core
+def test_limits_on_legends_20():
+    """Legends 20 gives each list the whole part of its share of Settlements (the strongholds at least one per faction)
+    and draws who gets the rest, one each at most: 19 towns and 3 city states at the defaults, one less than Legends 19."""
+    assert M.limits(None, legends=L20) == M.limits(None) == {
+        "ports": 22, "ports_south": 3, "ports_north": 19,
+        "towns": {"city_state": 3, "military": 6, "size1": 9, "size2": 9, "size3": 10}}
+    assert M.limits({"Settlements": 27, "Factions": 6}, legends=L20) == {
+        "ports": 30, "ports_south": 3, "ports_north": 27,
+        "towns": {"city_state": 3, "military": 9, "size1": 14, "size2": 14, "size3": 15}}
+    assert [M.limits({"Settlements": s}, legends=L20)["ports"] for s in range(19, 28)] == list(range(22, 31))
+
+
+@pytest.mark.edge
+def test_the_factions_take_strongholds_from_the_villages_on_legends_20():
+    """19 settlements and 6 factions: 6 strongholds, so one draw less for the villages."""
+    six = M.limits({"Factions": 6}, legends=L20)
+    assert six["towns"] == {"city_state": 3, "military": 6, "size1": 8, "size2": 8, "size3": 9}
+    assert six["ports"] == 22
+
+
+@pytest.mark.edge
+def test_strongholds_and_villages_share_the_settlements_on_legends_20():
+    """At the defaults 6 strongholds leave 13 places for villages, towns and cities: 9 villages need 14."""
+    joint = "Strongholds, Villages, Towns and Cities: a map cannot have all of these together with these Map Options."
+    assert M.problems({"towns": {"military": 6, "size1": 9}}, legends=L20) == [joint]
+    assert M.problems({"towns": {"military": 5, "size1": 9}}, legends=L20) == []
+    assert M.problems({"towns": {"military": 6, "size1": 8}}, legends=L20) == []
+    assert M.problems({"towns": {"military": 6, "size1": 9}}, legends=L19) == []
+    civil = "Villages, Towns and Cities: a map cannot have all of these together with these Map Options."
+    assert M.problems({"towns": {"size1": 9, "size3": 10}}, legends=L20) == [civil]
 
 
 @pytest.mark.dirty
 def test_limits_rejects_bad_map_options():
     for bad in ({"Settlements": 18}, {"Settlements": 28}, {"Settlements": "many"},
-                {"mod_legends:Settlements": 24}):          # the lab's key form is not a Map Options key here
+                {"Factions": 7}, {"mod_legends:Settlements": 24}):     # the lab's key form is not a Map Options key here
         with pytest.raises(ValueError):
             M.limits(bad)
 
@@ -186,7 +221,7 @@ def test_vanilla_limits():
             "towns": {"city_state": 3, "military": 6, "size1": 7, "size2": 3, "size3": 3}}
     assert M.limits(vanilla=True) == M.limits(None, vanilla=True) == want
     assert M.limits({"Settlements": 27}, vanilla=True) == want
-    assert M.limits(vanilla=False) == M.limits(None)          # Legends' limits are the default
+    assert M.limits(vanilla=False) == M.limits(None)          # the newest Legends' limits are the default
 
 
 @pytest.mark.core
@@ -194,12 +229,13 @@ def test_problems():
     assert M.problems({"ports": 2, "ports_south": 2, "ports_north": 1})      # north + south > total
     assert M.problems({"ports_north": 1, "north_band": 0}) and M.problems({"ports_north": 1, "north_band": 100})
     assert M.problems({"ports": M.limits(None)["ports"] + 1})
+    assert M.problems({"ports": 23}, legends=L20) and M.problems({"ports": 23}, legends=L19) == []
     assert M.problems({"ports": 3, "north_band": 33}) == []
 
 
 @pytest.mark.core
 def test_problem_texts():
-    assert M.problems({"ports": 24}) == [
+    assert M.problems({"ports": 24}, legends=L19) == [
         "Ports: a map has a maximum of 23 with these Map Options. Your condition is 24."]
     assert M.problems({"ports": 2, "ports_south": 2, "ports_north": 1}) == [
         "Ports: southern and northern ports are also ports. Set ports to 3 or more. Your condition is 2."]
@@ -208,13 +244,17 @@ def test_problem_texts():
     assert M.problems({"towns": {"city_state": 4}}) == [
         "City states: a map has a maximum of 3 with these Map Options. Your condition is 4."]
     assert M.problems({}, {"Settlements": 30}) == ["Settlements: set a value from 19 to 27. Your value is 30."]
+    assert M.problems({}, {"Factions": 1}) == ["Factions: set a value from 2 to 6. Your value is 1."]
 
 
 @pytest.mark.edge
 def test_the_limits_follow_the_map_options():
-    assert M.problems({"ports": 24}) and M.problems({"ports": 24}, {"Settlements": 27}) == []
-    assert M.problems({"ports_north": 21}) and M.problems({"ports_north": 21}, {"Settlements": 21}) == []
-    assert M.problems({"towns": {"military": 7}}) and M.problems({"towns": {"military": 7}}, {"Settlements": 21}) == []
+    for legends in (L19, L20):
+        def problems(criteria, options=None):
+            return M.problems(criteria, options, legends=legends)
+        assert problems({"ports": 24}) and problems({"ports": 24}, {"Settlements": 27}) == []
+        assert problems({"ports_north": 21}) and problems({"ports_north": 21}, {"Settlements": 21}) == []
+        assert problems({"towns": {"military": 7}}) and problems({"towns": {"military": 7}}, {"Settlements": 21}) == []
 
 
 @pytest.mark.edge
@@ -255,11 +295,13 @@ def test_vanilla_problems_use_vanilla_limits():
 def test_villages_towns_and_cities_share_the_same_placements():
     """At Settlements 19 the village lists make 2 villages, 2 towns and 3 cities first, then 7 more of a random
     size: 9 villages or 10 cities can happen, but not both."""
-    assert M.problems({"towns": {"size1": 9}}) == [] and M.problems({"towns": {"size3": 10}}) == []
-    assert M.problems({"towns": {"size1": 4, "size2": 4, "size3": 6}}) == []          # 2 + 2 + 3 more = 7
+    def problems(towns):
+        return M.problems({"towns": towns}, legends=L19)
+    assert problems({"size1": 9}) == [] and problems({"size3": 10}) == []
+    assert problems({"size1": 4, "size2": 4, "size3": 6}) == []          # 2 + 2 + 3 more = 7
     joint = "Villages, Towns and Cities: a map cannot have all of these together with these Map Options."
-    assert M.problems({"towns": {"size1": 9, "size3": 10}}) == [joint]
-    assert M.problems({"towns": {"size1": 4, "size2": 4, "size3": 7}}) == [joint]     # 2 + 2 + 4 more = 8
+    assert problems({"size1": 9, "size3": 10}) == [joint]
+    assert problems({"size1": 4, "size2": 4, "size3": 7}) == [joint]     # 2 + 2 + 4 more = 8
 
 
 @pytest.mark.core

@@ -21,27 +21,31 @@ starred; a call the origin overwrites afterwards tells nothing. More seeds are r
 see every background an origin can give a slot.
 
 The backgrounds a slot can get come the same way: the origin hands setStartValuesEx() a list of
-background scripts and it picks one with one draw. The wrapper records that list; when the
+backgrounds (script names; Legends 20: the numbers of ::Legends.Background) and it picks one with
+one draw. The wrapper records that list; when the
 recruit's final background is the one that call picked, the list is the slot's whole choice on
 that seed (an origin that picks from different lists on different seeds, like Legends' Random
 Party with its rare second list, shows each list only on the seeds that used it).
 """
+from . import legends_ids
 from .sq.runtime import tostring
 
 STATS = ("hp", "fat", "res", "init", "msk", "rsk", "mdf", "rdf")
 
 # One log entry per fillTalentValues call: [entity, talents before, talents after, excluded talents,
 # pick weights (Legends) or null, zombie?, skeleton?]. Vanilla's version takes no arguments,
-# Legends' takes (_num, _force): pass them on as they come.
-# setStartValuesEx (vargv[1]: the player class and the copies derived classes hold): one entry per
-# call, [entity, the background scripts it could pick from (null: not a list), the background id
-# the recruit has after it]. It reads, it draws nothing.
+# Legends' takes (_num, _force): pass them on as they come. A skeleton has the flag PlayerSkeleton
+# in Legends 19 and is a legend_player_legion in Legends 20.
+# setStartValuesEx: one entry per call, [entity, the backgrounds it could pick from (null: not a
+# list), the background id the recruit has after it]. It reads, it draws nothing.
+# vargv[0]: the player class and the copies derived classes hold.
 _WRAP = """
-local cls = vargv[0];
-if ("BBR_TalentLog" in ::getroottable()) return;
-::BBR_TalentLog <- [];
-::BBR_BackgroundLog <- [];
-foreach (c in vargv[1])
+if (!("BBR_TalentLog" in ::getroottable()))
+{
+    ::BBR_TalentLog <- [];
+    ::BBR_BackgroundLog <- [];
+}
+foreach (c in vargv[0])
 {
     if ("BBR_BackgroundWrapped" in c) continue;
     local start = c.setStartValuesEx;
@@ -57,21 +61,27 @@ foreach (c in vargv[1])
         return ret;
     };
 }
-local fill = cls.fillTalentValues;
-cls.fillTalentValues <- function(...)
+local kinds = "MSU" in ::getroottable() && "isKindOf" in ::MSU;
+foreach (c in vargv[0])
 {
-    local before = clone this.m.Talents;
-    local background = this.getBackground();
-    local excluded = background != null ? clone background.getExcludedTalents() : [];
-    local weights = "StarWeights" in this.m ? clone this.m.StarWeights : null;
-    local flags = this.getFlags();
-    local args = [this];
-    args.extend(vargv);
-    local ret = fill.acall(args);
-    ::BBR_TalentLog.push([this, before, clone this.m.Talents, excluded, weights,
-                          flags.has("PlayerZombie"), flags.has("PlayerSkeleton")]);
-    return ret;
-};
+    if ("BBR_TalentWrapped" in c) continue;
+    local fill = c.fillTalentValues;
+    c.BBR_TalentWrapped <- true;
+    c.fillTalentValues <- function (...)
+    {
+        local before = clone this.m.Talents;
+        local background = this.getBackground();
+        local excluded = background != null ? clone background.getExcludedTalents() : [];
+        local weights = "StarWeights" in this.m ? clone this.m.StarWeights : null;
+        local flags = this.getFlags();
+        local skeleton = flags.has("PlayerSkeleton") || (kinds && ::MSU.isKindOf(this, "legend_player_legion"));
+        local args = [this];
+        args.extend(vargv);
+        local ret = fill.acall(args);
+        ::BBR_TalentLog.push([this, before, clone this.m.Talents, excluded, weights, flags.has("PlayerZombie"), skeleton]);
+        return ret;
+    };
+}
 """
 # Per recruit, in roster order: [his fillTalentValues calls, his last setStartValuesEx call as
 # [list, background id after it] or null].
@@ -91,13 +101,14 @@ foreach (bro in ::World.getPlayerRoster().getAll())
 ::BBR_BackgroundLog.clear();
 return out;
 """
-# [[script, background id, name]] for background scripts (a new background instance each).
+# [[background id, name]] for backgrounds as setStartValuesEx takes them: script names, or Legends 20's numbers (a new
+# background instance each).
 _NAMES = """
 local out = [];
-foreach (script in vargv[0])
+foreach (b in vargv[0])
 {
-    local b = ::new("scripts/skills/backgrounds/" + script);
-    out.push([script, b.getID(), b.getName()]);
+    b = typeof b == "integer" ? ::Legends.Backgrounds.new(b) : ::new("scripts/skills/backgrounds/" + b);
+    out.push([b.getID(), b.getName()]);
 }
 return out;
 """
@@ -236,20 +247,21 @@ class TalentWatch:
         cls = eng.class_table("scripts/entity/tactical/player")
         from .rolls import _copies
         players = [cls] + _copies(eng, cls.get("ClassName"))
-        eng.vm.compile(_WRAP, "talents_wrap").invoke(eng.root, (cls, players))
+        eng.vm.compile(_WRAP, "talents_wrap").invoke(eng.root, (players,))
         self._take = eng.vm.compile(_TAKE, "talents_take")
         self._names = eng.vm.compile(_NAMES, "talents_background_names")
-        self._ids = {}                  # background script -> id
+        self._ids = {}                  # background script or number -> id
         self.names = {}                 # background id -> name
 
-    def _pool(self, scripts):
-        """The background ids of a list of background scripts."""
-        new = [s for s in scripts if s not in self._ids]
+    def _pool(self, backgrounds):
+        """The background ids of a list of background scripts or, in Legends 20, background numbers."""
+        backgrounds = [b if type(b) is int else tostring(b) for b in backgrounds]
+        new = [b for b in dict.fromkeys(backgrounds) if b not in self._ids]
         if new:
-            for script, bid, name in self._names.invoke(self.lab.eng.root, (new,)):
-                self._ids[tostring(script)] = tostring(bid)
-                self.names.setdefault(tostring(bid), _plain_name(tostring(name)))
-        return [self._ids[s] for s in scripts]
+            for b, (bid, name) in zip(new, self._names.invoke(self.lab.eng.root, (new,))):
+                bid = self._ids[b] = legends_ids.background(tostring(bid))
+                self.names.setdefault(bid, _plain_name(tostring(name)))
+        return [self._ids[b] for b in backgrounds]
 
     def roll(self, seed, origin, loop=None, stop_after=None):
         """(roster, [(rolled, fixed, can_roll) per recruit], [background ids each recruit picked
@@ -267,8 +279,8 @@ class TalentWatch:
                      for c in bro_calls]
             out.append(analyse(plain, bro["stars"], index))
             pool = None
-            if pick is not None and pick[0] is not None and tostring(pick[1]) == bro["background"]:
-                pool = self._pool([tostring(s) for s in pick[0]])
+            if pick is not None and pick[0] is not None and legends_ids.background(tostring(pick[1])) == bro["background"]:
+                pool = self._pool(pick[0])
             pools.append(pool)
             self.names.setdefault(bro["background"], _plain_name(bro["background_name"] or bro["background"]))
         return roster, out, pools

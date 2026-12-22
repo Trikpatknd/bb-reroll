@@ -23,8 +23,8 @@ Criteria follow BB Reroll's model (and its config keys, see --criteria):
             The Map Options go in --mod-setting (mod_legends:Settlements=24 ...).
   Deserters  its brothers are made after the map, so every seed needs its whole map (about 25 s) and the roster comes
             from that one run (the Map Options change the brothers: pass them in --mod-setting). Only on a setup whose
-            maps are verified (Legends 19.4.22 or 19.4.23 / the base game with all DLCs); start the seed as your first campaign
-            after the game starts (Legends' black-market counter).
+            maps are verified (Legends 19.4.22, 19.4.23 or 20.0.9 / the base game with all DLCs); start the seed as your
+            first campaign after the game starts (Legends' black-market counter).
 
 The seeds found are plain campaign seeds: typed into the new-campaign screen of a game
 with the same game version, mods and mod settings, they give this roster. They are made
@@ -44,6 +44,7 @@ import sys
 import time
 import traceback
 
+from . import legends_ids
 from .nearness import differences as near_differences, distance as near_distance, slot_distance
 
 STATS = ("hp", "fat", "res", "init", "msk", "rsk", "mdf", "rdf")
@@ -74,15 +75,16 @@ def parse_tiers(spec):
 
 
 def _trait(t):
-    return t[6:] if t.startswith("trait.") else t
+    """"trait.legend_heavy" or "legend_heavy" -> "legend_lumbering": without the prefix, the newest id."""
+    return legends_ids.trait(t[6:] if t.startswith("trait.") else t)
 
 
 ANY_BROTHER = "any"         # the backgrounds row that at least one recruit must meet
 
 
 def background_id(b):
-    """"hedge_knight" or "background.hedge_knight" -> "background.hedge_knight" (the game's id)."""
-    return b if b.startswith("background.") else "background." + b
+    """"hedge_knight" or "background.hedge_knight" -> "background.hedge_knight" (the game's id, the newest one)."""
+    return legends_ids.background(b if b.startswith("background.") else "background." + b)
 
 
 MAP_KEYS = ("ports", "ports_south", "ports_north", "north_band", "towns")
@@ -473,10 +475,10 @@ def _stop_slots(criteria, final_from):
 
 def _final_from(profile, origin):
     """The catalog's first slot from which on this origin's brothers are final; None when it is not known (no catalog yet, a
-    mod's origin it does not hold): then no seed stops early."""
+    mod's origin it does not hold): then no seed stops early. The catalog has the origins under their newest script names."""
     try:
         from . import catalog
-        found = (catalog.load(profile) or {}).get("talents", {}).get(origin) or {}
+        found = (catalog.load(profile) or {}).get("talents", {}).get(legends_ids.scenario(origin)) or {}
     except Exception:           # (the search works without it, only slower)
         return None
     return found.get("final_from")
@@ -1119,8 +1121,8 @@ def map_report(seed, m, origin=None, profile=None, seconds=None, verified=False,
 
 def _setup_note(info, exact=False):
     """The console note for a run with maps on a setup whose maps nobody checked against the game (Lab.info() or a
-    worker's "ready" info: game 1.5.2.3, Legends 19.4.22 and no mod beyond the ones it needs, or the base game with
-    every DLC and no mod, see mapgen.verified_setup); None when the setup is the verified one. An info without
+    worker's "ready" info: game 1.5.2.3, a checked Legends version and no mod beyond the ones it needs, or the base game
+    with every DLC and no mod, see mapgen.verified_setup); None when the setup is a verified one. An info without
     "dlc_complete" counts as not verified for the base game. exact=True (Deserters): the mods must also have the
     versions the maps were checked with. ASCII only."""
     from .mapgen import NOT_VERIFIED, verified_setup
@@ -1207,8 +1209,8 @@ def main(argv=None):
                     help="map condition: at least N towns of a type (repeatable); types: city_state, military "
                          "(strongholds), size1 (villages), size2 (towns), size3 (cities)")
     ap.add_argument("--mod-setting", action="append", default=[], metavar="MOD:SETTING=VALUE",
-                    help="a Mod Options value that differs from the mod's default, e.g. mod_legends:GenderEquality=Disabled; "
-                         "also the Map Options, e.g. mod_legends:Settlements=24")
+                    help="a Mod Options value that differs from the mod's default (repeatable), e.g. mod_legends:Settlements=24 "
+                         "or mod_legends:StackCitadels=true; README.md lists the keys and the values for the brothers and the map")
     ap.add_argument("--count", type=int, default=1, help="stop after this many matches (default 1)")
     ap.add_argument("--near", action="store_true", help="print the nearest seed so far and how it differs, while no seed matches")
     ap.add_argument("--near-seeds", type=int, default=None, metavar="N",

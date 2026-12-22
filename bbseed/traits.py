@@ -2,7 +2,9 @@
 
 Every trait the game can give a recruit is in ::Const.CharacterTraits ([id, script]); Legends
 lists all of its traits in ::Legends.Traits.TraitDefObjects. Each one is created, put on a
-stand-in recruit (some tooltips read the recruit) and asked for getTooltip(). The tooltip's
+stand-in recruit (some tooltips read the recruit) and asked for getTooltip(). A text belongs to the
+id that the trait gives itself (a brother has that one; a few Legends lists give another one); of
+several traits with one id (the three "Glorious" ones) the first gives the text. The tooltip's
 effect lines colour good values green and bad ones red — the base game with its UI colours
 (#135213 / #8f1e1e), Legends also with %positive% / %negative% — so every line can be marked
 as a positive or negative effect without a hand-written table, and it stays right for the
@@ -10,8 +12,10 @@ installed game and mod versions.
 """
 import re
 
+from . import legends_ids
 from .sq.runtime import SqError, tostring
 
+# [[own id, name, description, lines, error]]
 _TOOLTIPS = """
 local defs = [];
 local seen = {};
@@ -31,6 +35,7 @@ foreach (d in defs)
     try
     {
         local t = ::new(d[1]);
+        row[0] = t.getID();
         bro.getSkills().add(t);
         row[1] = t.getName();
         row[2] = t.getDescription();
@@ -38,7 +43,7 @@ foreach (d in defs)
         foreach (e in t.getTooltip())
             if ("text" in e && "type" in e && e.type == "text") lines.push(e.text);
         row[3] = lines;
-        bro.getSkills().removeByID(d[0]);
+        bro.getSkills().removeByID(t.getID());
     }
     catch (err)
     {
@@ -77,8 +82,8 @@ def plain(text):
 
 
 def tooltips(lab):
-    """{trait id without "trait.": {"name", "description", "effects": [effect()...]}} for every
-    trait the loaded game knows. Call inside big_stack(), on a lab between rosters."""
+    """{trait id without "trait.", the newest one (legends_ids): {"name", "description", "effects": [effect()...]}} for
+    every trait the loaded game knows. Call inside big_stack(), on a lab between rosters."""
     eng = lab.eng
     try:
         rows = eng.vm.compile(_TOOLTIPS, "trait_tooltips").invoke(eng.root, ())
@@ -87,8 +92,9 @@ def tooltips(lab):
         raise
     out = {}
     for tid, name, description, lines, error in rows:
-        if error is not None:
+        tid = legends_ids.trait(tostring(tid)[len("trait."):])
+        if error is not None or tid in out:
             continue
-        out[tostring(tid)[6:]] = {"name": tostring(name), "description": plain(tostring(description)),
-                                  "effects": [effect(tostring(line)) for line in lines]}
+        out[tid] = {"name": tostring(name), "description": plain(tostring(description)),
+                    "effects": [effect(tostring(line)) for line in lines]}
     return out

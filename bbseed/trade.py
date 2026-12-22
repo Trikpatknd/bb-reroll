@@ -2,48 +2,58 @@
 the best loops of towns to trade along.
 
 Standard library only (no tkinter, no bbreroll). The facts are bb_seedlab MODLOG "TRADE DATA OF THE TOWNS": the lab
-equals the game on 20 of 20 Legends maps (531 towns) at black-market counter 0 for the towns' shop entries, buildings,
-attached locations and getPriceMult(); the prices below are trading_good_item's own formulas (not hooked by Legends).
+equals the game on 20 of 20 Legends 19 maps (531 towns) at black-market counter 0 for the towns' shop entries, buildings,
+attached locations and getPriceMult(), and "LEGENDS 20 IN THE GAME" for all of it, the prices and the speeds on Legends 20.
+The prices below are trading_good_item's own formulas.
 
 The "trade" entry of a map summary (read_trade fills it after a stop_at="spawn" run):
 
     {"towns": [{"shop": [[S, R, P], ...],   the marketplace's trade-good entries (script under scripts/items/, rarity,
                                              price mult), from settlement.onUpdateShopList
                 "price_mult": f,             settlement.getPriceMult()
+                "buy_mult": f, "sell_mult": f,   its getBuyPriceMult() / getSellPriceMult() for the starting company: the
+                                             price mult, the Assets' own mults, the relation to the town's owner and the
+                                             company's barter
                 "market_mult": f | None,     the marketplace building's getPriceMult(); None = the town has no marketplace
                 "culture": i,                settlement.getCulture()
                 "active": [ids],             the IDs of the town's active attached locations
                 "port": bool}, ...],         hasBuilding("building.port") (a harbor: ships, and every culture is local)
                                              (same order as summary["towns"])
      "goods": {S: {"value": i, "culture": i, "makers": [ids], "name": s}},
-     "company": {"barter": f, "assets_buy": f, "assets_sell": f, "brothers": i},
+     "company": {"barter": f,                Legends 19: the brothers' barter, Legends 20: their and their professions'
+                                             haggling, else 0 (it is in the towns' buy and sell mults already)
+                 "goods_buy": f, "goods_sell": f,   Assets.m.BuyPriceTradeMult / SellPriceTradeMult
+                 "stock": f,                 trade goods per shop entry: 2; Legends 20: 2 + the chance of a third one
+                 "brothers": i},
      "consts": {"BaseBuyPrice", "BuyPriceNotProducedHere", "BuyPriceNotLocalCulture", "BaseSellPrice",
-                "SellPriceNotProducedHere", "SellPriceNotLocalCulture"},     ::Const.World.Assets
+                "SellPriceNotProducedHere", "SellPriceNotLocalCulture",      ::Const.World.Assets
+                "OriginIsMaker": bool},      Legends 20: a good counts as made in the town whose shop had it first
      "speed": {"base": f, "global": f, "road": f, "terrain": [f, ...], "mods": [f, ...], "wheel": f, "assets": [f, ...]}}
               the player party's BaseMovementSpeed (after the origin's onInit), MovementSettings GlobalMult / RoadMult,
-              Const.World.TerrainTypeSpeedMult, the sum of the brothers' background terrain modifiers and the Wheel
-              Maintenance multiplier (Legends only: 0 / 1.0 elsewhere), Assets.m.TerrainTypeSpeedMult
+              Const.World.TerrainTypeSpeedMult, what the brothers and their professions add to it per terrain and the
+              Wheel Maintenance multiplier (Legends only: 0 / 1.0 elsewhere), Assets.m.TerrainTypeSpeedMult
 
-Prices (trading_good_item.getBuyPrice / getSellPrice, a town's getBuy/SellPriceMult as measured in the game):
-    buy  = ceil(value x P x market mult x buy mult x (made here ? BaseBuyPrice : BuyPriceNotProducedHere)
+Prices (trading_good_item.getBuyPrice / getSellPrice, Legends 20: getTownBuyPrice / getTownSellPrice), worked out as the
+game does, from left to right in 32-bit floats:
+    buy  = ceil(value x goods buy x (P x market mult) x buy mult x (made here ? BaseBuyPrice : BuyPriceNotProducedHere)
                 x (local ? 1 : BuyPriceNotLocalCulture))
-    sell = floor(value x sell mult x (made here ? BaseSellPrice : SellPriceNotProducedHere)
+    sell = floor(value x goods sell x sell mult x (made here ? BaseSellPrice : SellPriceNotProducedHere)
                  x (local ? 1 : SellPriceNotLocalCulture))
-    buy mult = getPriceMult x assets buy x (1 - barter), sell mult = getPriceMult x assets sell x (1 + barter)
-Relations at the start act as neutral (measured), town situations are not modelled (a fresh map has none).
+Town situations are not modelled (a fresh map has none), and relations stay as they are at the start.
 
-Travel (not measured in the game, so the GUI says "about"): seconds per tile = 170 / (base x global x m),
-m = (the terrain's speed mult + the brothers' modifiers for it) x wheel, on a road max(m x road mult, 1.0), times the
-Assets' mult for the terrain (party.nut onUpdate; a terrain of speed mult 0 is never entered; rivers and the night are
-not modelled); a step between neighbours costs the mean of the two
-tiles; a day is 105 s; a trip of more than a day takes 10 % longer (the game's own getDaysRequiredToTravel rule).
+Travel: seconds per tile = 170 / (base x global x m), m = (the terrain's speed mult + the brothers' modifiers for it) x
+wheel, on a road max(m x road mult, 1.0), times the Assets' mult for the terrain (party.nut onUpdate; a terrain of speed
+mult 0 is never entered). The game logged these speeds tile by tile, on Legends 19, on Legends 20 and on the base game.
+The walk itself is an estimate, so the GUI says "about": a step between neighbours costs the mean of the two tiles, a day
+is 105 s, a trip of more than a day takes 10 % longer (the game's own getDaysRequiredToTravel rule), and rivers and the
+night are not modelled.
 """
 import math
 
 DAY_SECONDS = 105.0
 TILE_PIXELS = 170.0
 LONG_TRIP = 1.1             # the game's estimate adds 10 % to a trip of more than one day (nights are slower)
-STOCK_CAP = 2               # trade goods per shop entry without the trader follower (nobody has one at the start)
+STOCK_CAP = 2               # trade goods per shop entry (nobody has the trader follower at the start)
 
 
 # ------------------------------------------------------------------------------------------------- stock
@@ -53,7 +63,11 @@ _count_cache = {}
 def expected_count(rarity, cap=STOCK_CAP):
     """How many items building.fillStash puts in the shop for one entry of rarity `rarity`, on average (no town
     modifiers: RarityMult 1.0). Each try draws p = rand(0, 100): p < r ends the entry; else an item, and (r != 0) r += p;
-    at most `cap` items. Exact: the sum over every way the draws can go."""
+    at most `cap` items (2.85 = at most 2, and with a chance of 0.85 a try for a third one: Legends 20 draws that chance
+    after the second item). Exact: the sum over every way the draws can go."""
+    if cap != int(cap):
+        less = expected_count(rarity, int(cap))
+        return less + (cap - int(cap)) * (expected_count(rarity, int(cap) + 1) - less)
     key = (rarity, cap)
     if key not in _count_cache:
         def tries(r, num):
@@ -69,12 +83,14 @@ def expected_count(rarity, cap=STOCK_CAP):
 
 
 # ------------------------------------------------------------------------------------------------- prices
-def town_mults(price_mult, company):
-    """(buy mult, sell mult) of a town for the company: its getPriceMult with the company's Assets buy / sell
-    multipliers and barter (Legends; 0 in the base game)."""
-    barter = company["barter"]
-    return (price_mult * company["assets_buy"] * (1.0 - barter),
-            price_mult * company["assets_sell"] * (1.0 + barter))
+def _times(*factors):
+    """The product as the game's scripts get it: from left to right, every step a 32-bit float (a price at the edge of a
+    whole crown depends on it)."""
+    from bbseed.sq.runtime import f32
+    out = f32(factors[0])
+    for factor in factors[1:]:
+        out = f32(out * f32(factor))
+    return out
 
 
 def made_here(good, town):
@@ -87,19 +103,25 @@ def local_culture(good, town):
     return good["culture"] == 0 or town["culture"] == good["culture"] or bool(town["port"])
 
 
+def sold_as_made_here(good, town, consts):
+    """The town's shop asks the price of a town that makes the good: it does make it, or (Legends 20) the good counts as
+    made where a shop had it first."""
+    return bool(consts.get("OriginIsMaker")) or made_here(good, town)
+
+
 def buy_price(good, town, entry_p, company, consts):
-    buy, _sell = town_mults(town["price_mult"], company)
     market = town["market_mult"] if town.get("market_mult") is not None else 1.0
-    return math.ceil(good["value"] * entry_p * market * buy
-                     * (consts["BaseBuyPrice"] if made_here(good, town) else consts["BuyPriceNotProducedHere"])
-                     * (1.0 if local_culture(good, town) else consts["BuyPriceNotLocalCulture"]))
+    return math.ceil(_times(good["value"], company["goods_buy"], _times(entry_p, market), town["buy_mult"],
+                            consts["BaseBuyPrice"] if sold_as_made_here(good, town, consts)
+                            else consts["BuyPriceNotProducedHere"],
+                            1.0 if local_culture(good, town) else consts["BuyPriceNotLocalCulture"]))
 
 
 def sell_price(good, town, company, consts):
-    _buy, sell = town_mults(town["price_mult"], company)
-    return math.floor(good["value"] * sell
-                      * (consts["BaseSellPrice"] if made_here(good, town) else consts["SellPriceNotProducedHere"])
-                      * (1.0 if local_culture(good, town) else consts["SellPriceNotLocalCulture"]))
+    """What the town pays for a good bought in another town."""
+    return math.floor(_times(good["value"], company["goods_sell"], town["sell_mult"],
+                             consts["BaseSellPrice"] if made_here(good, town) else consts["SellPriceNotProducedHere"],
+                             1.0 if local_culture(good, town) else consts["SellPriceNotLocalCulture"]))
 
 
 # ------------------------------------------------------------------------------------------------- travel
@@ -237,8 +259,9 @@ def find_routes(summary, top=TOP, _prune=True):
          "deals": [{"good": name, "buy_in": i, "sell_in": i, "each": crowns, "count": expected items}, ...]
                                  largest each x count first}
 
-    The rules (the spec's): towns with a marketplace only; a good is bought only in a town that makes it and sold at
-    the stop of the loop that pays the most; a leg may go by ship only between two ports at most SHIP_MAX_TILES apart
+    The rules (the spec's): towns with a marketplace only; a good is bought only in a town that makes it (Legends 20: in
+    any town whose shop has it, its price is the same there) and sold at the stop of the loop that pays the most; a leg
+    may go by ship only between two ports at most SHIP_MAX_TILES apart
     whose walk would take at least SHIP_MIN_WALK_DAYS, at most MAX_SHIP_LEGS ships and never only ships; laps of at
     most MAX_LAP_DAYS. Per set of towns the order and the ship legs with the most crowns per day are taken; the best
     sets are then picked greedily, the best first, skipping any that shares a town with one picked before. `_prune`
@@ -253,16 +276,16 @@ def find_routes(summary, top=TOP, _prune=True):
     n = len(market)
     if n < 2:
         return []
-    # what each market town can buy: per entry of a good it makes, the gain at every market town
+    # what each market town can buy at a maker's price: per shop entry, the gain at every market town
     sells = {}
     deals = []                      # deals[a] = [(expected count, gains by market town b, good id), ...]
     for a in market:
         row, mine = rows[a], []
         for s, r, p in row["shop"]:
             good = goods.get(s)
-            if good is None or not made_here(good, row):
+            if good is None or not sold_as_made_here(good, row, consts):
                 continue
-            count = expected_count(int(r))
+            count = expected_count(int(r), company.get("stock", STOCK_CAP))
             if count <= 0:
                 continue
             buy = buy_price(good, row, p, company, consts)
@@ -388,12 +411,36 @@ def find_routes(summary, top=TOP, _prune=True):
 # Read on the state a stop_at="spawn" run leaves (Lab.world_map(..., trade=True) calls read_trade before it clears the
 # roster). The origin's onInit() is run first: startNewCampaign calls it right where the lab stops, and it is where the
 # Trading Caravan / Beast Slayers set the Assets' buy and sell multipliers (and Legends' Rangers their speed).
-# Legends' calculateBarterMult works only while World.State.m.AppropriateTimeToRecalc == 1: it is set for the call.
+# The company's barter (Legends 19) or haggling (Legends 20) comes before the towns: their price mults contain it. The
+# scripts work it out only while World.State.m.AppropriateTimeToRecalc == 1: it is set for the call. Legends 20 counts the
+# professions of the company first, as here (player_party.nut calculateModifiers).
 _QUERY = """
 local origin = ::World.Assets.getOrigin();
 origin.onInit();
+local assets = ::World.Assets.m;
+local party = ::World.State.getPlayer();
+local roster = ::World.getPlayerRoster().getAll();
+local barters = "calculateBarterMult" in party;             // Legends 19
+local haggles = "calculateHaggleMult" in party;             // Legends 20
+local effect = haggles ? assets.ProfessionEffect : null;
+local barter = 0.0;
+if (barters || haggles)
+{
+    local state = ::World.State.m;
+    local before = state.AppropriateTimeToRecalc;
+    state.AppropriateTimeToRecalc = 1;
+    try
+    {
+        if (haggles) { ::Legends.Professions.recalculateAllProfessions(); party.calculateHaggleMult(); }
+        else party.calculateBarterMult();
+    }
+    catch (e) { state.AppropriateTimeToRecalc = before; throw e; }
+    state.AppropriateTimeToRecalc = before;
+    barter = haggles ? party.getHaggleMult() : party.getBarterMult();
+}
 local towns = [];
 local goods = {};
+local originIsMaker = false;
 foreach (s in ::World.EntityManager.getSettlements())
 {
     local market = null;
@@ -410,59 +457,65 @@ foreach (s in ::World.EntityManager.getSettlements())
                 local it = ::new("scripts/items/" + e.S);
                 goods[e.S] <- { value = it.m.Value, culture = it.m.Culture, makers = clone it.m.ProducingBuildings,
                                 name = it.getName() };
+                // Legends 20: a good counts as made in its first town (building.addStock names the shop's town)
+                try { originIsMaker = typeof it.isProducedInTown == "function"; } catch (e) {}
             }
         }
     }
     local active = [];
     foreach (a in s.m.AttachedLocations) if (a.isActive()) active.push(a.m.ID);
-    towns.push({ shop = shop, price_mult = s.getPriceMult(), market_mult = market == null ? null : market.getPriceMult(),
+    towns.push({ shop = shop, price_mult = s.getPriceMult(), buy_mult = s.getBuyPriceMult(), sell_mult = s.getSellPriceMult(),
+                 market_mult = market == null ? null : market.getPriceMult(),
                  culture = s.getCulture(), active = active, port = s.hasBuilding("building.port") });
 }
-local party = ::World.State.getPlayer();
-local roster = ::World.getPlayerRoster().getAll();
-local legends = "calculateBarterMult" in party;
-local barter = 0.0;
-if (legends)
-{
-    local state = ::World.State;
-    local before = state.m.AppropriateTimeToRecalc;
-    state.m.AppropriateTimeToRecalc = 1;
-    try { party.calculateBarterMult(); } catch (e) { state.m.AppropriateTimeToRecalc = before; throw e; }
-    state.m.AppropriateTimeToRecalc = before;
-    barter = party.getBarterMult();
-}
-// what the player's party moves with besides the terrain table (party.nut onUpdate): Legends adds each brother's
-// background terrain modifiers to it and 5 % per Wheel Maintenance perk; the Assets' own per-terrain multipliers
+// what the player's party moves with besides the terrain table (party.nut onUpdate): Legends 19 adds each brother's
+// background terrain modifiers to it and 5 % per Wheel Maintenance perk; Legends 20 adds what each brother has now, then
+// its professions Trailblazer (a slow terrain up to 1.0) and Wheel Maintenance. The Assets' own per-terrain multipliers
 // come after the road rule
 local terrain = [];
 foreach (v in ::Const.World.TerrainTypeSpeedMult) terrain.push(v);
 local mods = [];
 foreach (v in terrain) mods.push(0.0);
-local wheels = 0;
-if (legends)
+local wheel = 1.0;
+if (barters)
 {
     foreach (bro in roster)
     {
         local bg = bro.getBackground().getModifiers();
         if ("Terrain" in bg && bg.Terrain != null)
             for (local i = 0; i < mods.len() && i < bg.Terrain.len(); ++i) mods[i] += bg.Terrain[i];
-        if (bro.getSkills().hasPerk(::Legends.Perk.LegendWheelMaintenance)) ++wheels;
+        if (bro.getSkills().hasPerk(::Legends.Perk.LegendWheelMaintenance)) wheel += 0.05;
     }
 }
-local assets = [];
-foreach (v in ::World.Assets.m.TerrainTypeSpeedMult) assets.push(v);
+if (haggles)
+{
+    local types = ::Const.CharacterProperties.TerrainTypes;
+    foreach (bro in roster)
+    {
+        local own = bro.getCurrentProperties().Modifiers.Terrain;
+        if (own != null) for (local i = 0; i < mods.len(); ++i) if (i in types) mods[i] += own[types[i]];
+    }
+    if (effect.LegendTrailblazer > 0)
+        for (local i = 0; i < mods.len(); ++i)
+            if (terrain[i] > 0.0 && terrain[i] <= 1.0)
+                mods[i] = (terrain[i] + mods[i]) * ::Math.minf(1.0, terrain[i] + effect.LegendTrailblazer) / terrain[i]
+                          - terrain[i];
+    wheel += effect.LegendWheelMaintenance;
+}
+local own = [];
+foreach (v in assets.TerrainTypeSpeedMult) own.push(v);
+local stock = haggles ? 2.0 + ::Math.minf(1.0, effect.LegendFriendsInRightPlaces) : 2;
 local A = ::Const.World.Assets;
 return {
     towns = towns, goods = goods,
-    company = { barter = barter, brothers = roster.len(),
-                assets_buy = ::World.Assets.getBuyPriceMult() * ::World.Assets.m.BuyPriceTradeMult,
-                assets_sell = ::World.Assets.getSellPriceMult() * ::World.Assets.m.SellPriceTradeMult },
+    company = { barter = barter, brothers = roster.len(), stock = stock,
+                goods_buy = assets.BuyPriceTradeMult, goods_sell = assets.SellPriceTradeMult },
     consts = { BaseBuyPrice = A.BaseBuyPrice, BuyPriceNotProducedHere = A.BuyPriceNotProducedHere,
                BuyPriceNotLocalCulture = A.BuyPriceNotLocalCulture, BaseSellPrice = A.BaseSellPrice,
-               SellPriceNotProducedHere = A.SellPriceNotProducedHere, SellPriceNotLocalCulture = A.SellPriceNotLocalCulture },
+               SellPriceNotProducedHere = A.SellPriceNotProducedHere, SellPriceNotLocalCulture = A.SellPriceNotLocalCulture,
+               OriginIsMaker = originIsMaker },
     speed = { party = party.m.BaseMovementSpeed, global = ::Const.World.MovementSettings.GlobalMult,
-              road = ::Const.World.MovementSettings.RoadMult, terrain = terrain, mods = mods,
-              wheel = 1.0 + 0.05 * wheels, assets = assets }
+              road = ::Const.World.MovementSettings.RoadMult, terrain = terrain, mods = mods, wheel = wheel, assets = own }
 };
 """
 

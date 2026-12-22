@@ -49,7 +49,8 @@ def test_number_checks():
 @pytest.mark.dirty
 def test_trait_names_typed_by_the_player():
     assert C.sanitize_trait("Iron Lungs") == "iron_lungs"
-    assert C.sanitize_trait("  legend-Heavy! ") == "legend_heavy"
+    assert C.sanitize_trait("  legend-Steady hands! ") == "legend_steady_hands"
+    assert C.sanitize_trait("Legend-Heavy") == "legend_lumbering", "the id that Legends 20 has for it"
     assert C.sanitize_trait("???") == ""
     assert C.id_to_display("legend_steady_hands") == "Steady Hands"
     assert C.id_to_display("iron_jaw") == "Iron Jaw"
@@ -70,7 +71,8 @@ def test_roster_lines():
 def test_failure_reasons_read_as_sentences():
     assert C.explain_failure("bro2 msk*1<2") == "Brother 2 has 1 MSK stars. The minimum is 2."
     assert C.explain_failure("bro1 hp roll mid<high") == "The HP roll of brother 1 is mid. The minimum is high."
-    assert C.explain_failure("bro3 banned legend_heavy", {"legend_heavy": "Lumbering"}.get) ==         "Brother 3 has the banned trait Lumbering."
+    assert C.explain_failure("bro3 banned legend_lumbering", {"legend_lumbering": "Lumbering"}.get) == \
+        "Brother 3 has the banned trait Lumbering."
     assert C.explain_failure("bro1 missing brave") == "Brother 1 does not have the required trait Brave."
     assert C.explain_failure("bro4 no_good_trait") == "Brother 4 has none of the required traits."
     assert C.explain_failure("no bro5 in this origin's roster") == "This origin has no brother 5."

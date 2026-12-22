@@ -16,17 +16,18 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PYPY_NAME = "pypy3.11-v8.0.1-win64"
+PYPY_NAME = "pypy3.12-v8.1.1-win64"
 PYPY_URL = "https://downloads.python.org/pypy/%s.zip" % PYPY_NAME
-PYPY_SHA256 = "cba5f9e9543c679ea5d31b6c81b7a6667d836e3c18bf3eb6cb8c72147f829896"     # pypy.org/checksums.html
+PYPY_SHA256 = "39b99a9d44966eb7e3daddb62263667d36015d8a6cb781f66a98e9e5c6791db7"     # pypy.org/checksums.html
+PYTHON = PYPY_NAME[len("pypy"):].split("-")[0]      # "3.12": in the names of its exes and its library (pypy_addon._NEEDED)
 FOLDER = "bb_reroll_pypy"
 # Parts of PyPy no search reads. The licence stays: pypy\LICENSE.
 # Nexus Mods quarantines uploads with archives inside (ensurepip's .whl files) and holds script files (.bat, .ps1: venv,
 # ctypes/macholib) for review, so these stay out too. Of PyPy's exes only pypy3.exe is used (bbreroll/pypy_addon.py).
 LEFT_OUT = ("Lib/test/", "Lib/idlelib/", "Lib/turtledemo/", "Lib/tkinter/", "Lib/_tkinter/", "Lib/ensurepip/",
             "Lib/venv/", "Lib/ctypes/macholib/", "tcl/", "include/", "libs/")
-LEFT_OUT_FILES = ("pypy.exe", "pypyw.exe", "pypy3.11.exe", "pypy3.11w.exe", "python.exe", "pythonw.exe", "python3.exe",
-                  "python3.11.exe")
+LEFT_OUT_FILES = ("pypy.exe", "pypyw.exe", "pypy%s.exe" % PYTHON, "pypy%sw.exe" % PYTHON, "python.exe", "pythonw.exe",
+                  "python3.exe", "python%s.exe" % PYTHON)
 BBSEED_SUFFIXES = (".py", ".json")
 
 

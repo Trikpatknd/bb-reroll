@@ -265,9 +265,9 @@ def test_a_survey_says_from_which_slot_on_the_brothers_are_final():
 
 
 @pytest.mark.edge
-def test_a_catalog_from_before_final_from_is_built_again():
+def test_a_catalog_with_older_facts_is_built_again():
     from bbseed.catalog import CATALOG_VERSION
-    assert CATALOG_VERSION == 7
+    assert CATALOG_VERSION == 8, "7: final_from; 8: the newest ids of traits, backgrounds and origins (legends_ids)"
 
 
 @pytest.mark.dirty

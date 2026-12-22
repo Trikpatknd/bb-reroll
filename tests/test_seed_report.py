@@ -1,16 +1,17 @@
 """Pins the Discord seed-report formatter. Pure / tkinter-free."""
 import pytest
 
-from bbreroll.seed_report import _ANY_MAP, _MAP_OPTION_LABELS, _UNKNOWN, build_seed_report
+from bbreroll.seed_report import _ANY_MAP, _UNKNOWN, build_seed_report
+from bbseed import legends_options
 
 FULL_INFO = {
     "version": "19.3.39",
     "build_name": "Left & Right",
-    "battle_sisters": "Enabled",
+    "recruit_options": {"GenderEquality": "Enabled"},
     "map_options": {
-        "LandRatio": "60", "Water": "38", "Snowline": "85",
-        "Settlements": "24", "Factions": "3",
-        "StackCitadels": "true", "AllTradeLocations": "false",
+        "LandRatio": 60, "Water": 38, "Snowline": 85,
+        "Settlements": 24, "Factions": 3,
+        "StackCitadels": True, "AllTradeLocations": False,
     },
 }
 
@@ -23,7 +24,7 @@ def test_full_report_has_all_fields():
     assert "Origin: Gladiators" in out
     assert "Brief description: Two melee 3-star bros" in out
     assert "Seed: UUG243P3BQ" in out
-    assert "Battle sisters: Enabled" in out
+    assert "Battle Sisters: Enabled" in out
     assert "Map Options:" in out
     assert "Land Mass Ratio: 60" in out
     assert "Settlements: 24" in out
@@ -40,16 +41,17 @@ def test_booleans_render_yes_no():
 
 @pytest.mark.dirty
 def test_unknown_info_renders_placeholders_not_crash():
-    empty = {"version": None, "build_name": None, "battle_sisters": None, "map_options": {}}
+    empty = {"version": None, "build_name": None, "recruit_options": {}, "map_options": {}}
     out = build_seed_report("Lone Wolf", "", "ABCDEFGH12", empty, "3.4.6")
     assert "Version: (unknown)" in out
-    assert "Battle sisters: (unknown)" in out
+    assert "Player Female Character %: (unknown)\nGender Stat Difference: (unknown)\n" in out, "as the newest Legends"
+    assert "Battle Sisters: (unknown)" in build_seed_report("Lone Wolf", "", "ABCDEFGH12", {"version": "19.4.22"}, "3.4.6")
 
 
 @pytest.mark.core
 def test_without_map_options_the_post_says_they_do_not_matter():
     # what the offline search passes: the recruits come from the seed text alone
-    info = {"version": "19.4.22", "build_name": "Bandits & Greenskins", "battle_sisters": "Enabled",
+    info = {"version": "19.4.22", "build_name": "Bandits & Greenskins", "recruit_options": {"GenderEquality": "Enabled"},
             "origin": "Trading Caravan", "map_options": {}}
     out = build_seed_report("Trading Caravan", "", "8633698106", info, "4.0.0")
     assert "Map Options: any. They change the map, not the starting brothers." in out
@@ -137,7 +139,7 @@ OPTIONS = {"LandRatio": 55, "Water": 38, "Snowline": 85, "Settlements": 24, "Fac
 
 
 def info_with_map_options():
-    return {"version": "19.4.22", "build_name": "Bandits & Greenskins", "battle_sisters": "Enabled",
+    return {"version": "19.4.22", "build_name": "Bandits & Greenskins", "recruit_options": {"GenderEquality": "Enabled"},
             "origin": "Trading Caravan", "game_version": "1.5.2.3",
             "mods": [{"name": "Legends Mod", "version": "19.4.22"}, {"name": "MSU", "version": "1.9.0"}],
             "map_options": dict(OPTIONS)}
@@ -168,7 +170,7 @@ def test_the_post_with_a_map_in_full():
         "Brief description: A port map\n"
         "Bros: 1) Hedge Knight MSK3 MDF2 | 2) Sellsword FAT2\n"
         "Seed: 0000000009\n"
-        "Battle sisters: Enabled\n"
+        "Battle Sisters: Enabled\n"
         "Game version: 1.5.2.3\n"
         "Mods: Legends Mod 19.4.22, MSU 1.9.0\n"
         "\n"
@@ -188,14 +190,14 @@ def test_the_post_with_a_map_in_full():
 # The post of a search without map conditions, as build_seed_report made it before it knew about maps.
 TODAY_WITH_OPTIONS = (
     "Version: 19.4.22 Bandits & Greenskins\nOrigin: Trading Caravan\nBrief description: A port map\n"
-    "Bros: 1) Hedge Knight MSK3 MDF2 | 2) Sellsword FAT2\nSeed: 0000000009\nBattle sisters: Enabled\n"
+    "Bros: 1) Hedge Knight MSK3 MDF2 | 2) Sellsword FAT2\nSeed: 0000000009\nBattle Sisters: Enabled\n"
     "Game version: 1.5.2.3\nMods: Legends Mod 19.4.22, MSU 1.9.0\n\n"
     "Map Options:\nLand Mass Ratio: 55\nWater: 38\nSnowline: 85\nSettlements: 24\nFactions: 3\n"
     "Decked Out Citadels: Yes\nAll trade buildings available: No\n\n"
     "Found with BB Reroll v4.2.0 — github.com/Trikpatknd/bb-reroll")
 TODAY_ANY_MAP = (
     "Version: 19.4.22 Bandits & Greenskins\nOrigin: Trading Caravan\nBrief description: A port map\n"
-    "Bros: 1) Hedge Knight MSK3 MDF2 | 2) Sellsword FAT2\nSeed: 0000000009\nBattle sisters: Enabled\n"
+    "Bros: 1) Hedge Knight MSK3 MDF2 | 2) Sellsword FAT2\nSeed: 0000000009\nBattle Sisters: Enabled\n"
     "Game version: 1.5.2.3\nMods: Legends Mod 19.4.22, MSU 1.9.0\n\n"
     "Map Options: any. They change the map, not the starting brothers.\n\n"
     "Found with BB Reroll v4.2.0 — github.com/Trikpatknd/bb-reroll")
@@ -223,7 +225,33 @@ def test_a_post_with_a_map_always_lists_every_map_option():
         text = build_seed_report("Trading Caravan", "", "0000000009", info, "4.2.0", game_map=MAP_9_PORTS)
         assert _ANY_MAP not in text
         block = text.split("Map Options:\n", 1)[1].split("\n\n", 1)[0].split("\n")
-        assert block == ["%s: %s" % (label, _UNKNOWN) for _key, label in _MAP_OPTION_LABELS]
+        assert block == ["%s: %s" % (option.label, _UNKNOWN) for option in legends_options.map_options("19.4.22")]
+
+
+@pytest.mark.core
+def test_a_legends_20_post_names_its_own_options():
+    """Every option that changes the brothers has a line; the Map Options are those of Legends 20."""
+    info = {"version": "20.0.9", "build_name": None, "origin": "Beggar", "legends": True,
+            "recruit_options": {"FemaleGenderPercent": 0, "GenderStatDifference": "Disabled (Cosmetic)",
+                                "CommanderAvatarGender": "Random"},
+            "map_options": {"WaterLevel": 55, "Snowline": 85, "Settlements": 24, "Factions": 3, "StackCitadels": True,
+                            "AllTradeLocations": False}}
+    text = build_seed_report("Beggar", "x", "0000000009", info, "4.6.0", game_map=MAP_9_PORTS)
+    assert ("Version: 20.0.9\nOrigin: Beggar\nBrief description: x\nSeed: 0000000009\n"
+            "Player Female Character %: 0\nGender Stat Difference: Disabled (Cosmetic)\n"
+            "Commander Avatar Gender: Random\n\nMap: ") in text
+    assert ("Map Options:\nWater: 55\nSnowline: 85\nSettlements: 24\nFactions: 3\nDecked Out Citadels: Yes\n"
+            "All trade buildings available: No\n\n") in text
+    assert "Battle Sisters" not in text and "Land Mass Ratio" not in text and _UNKNOWN not in text
+
+
+@pytest.mark.edge
+def test_an_option_of_an_unknown_legends_version_is_listed_when_it_was_used():
+    """A later version may bring an option back: the run reported it, so the reader needs it."""
+    info = {"version": "20.4.0", "legends": True, "recruit_options": {"GenderEquality": "Disabled"},
+            "map_options": {"LandRatio": 55}}
+    text = build_seed_report("Noble", "", "0000000009", info, "4.6.0", game_map=MAP_9_PORTS)
+    assert "Battle Sisters: Disabled\n" in text and "Land Mass Ratio: 55\nWater: (unknown)\n" in text
 
 
 @pytest.mark.edge
@@ -254,14 +282,6 @@ def test_the_map_line_names_a_north_band_that_is_not_the_default():
     assert (base % 3) + " · north band: the top 20 % of the map\nMap Options:\n" in narrow   # rows 8-9: still 3
 
 
-@pytest.mark.core
-def test_the_lab_and_the_post_name_the_same_map_options():
-    """bbseed never imports bbreroll, so the lab keeps its own list of the Map Options it reports."""
-    from bbreroll import map_conditions
-    from bbseed.lab import MAP_OPTION_KEYS
-    assert tuple(key for key, _label in _MAP_OPTION_LABELS) == MAP_OPTION_KEYS
-    assert tuple(map_conditions.MAP_OPTION_DEFAULTS) == MAP_OPTION_KEYS
-
 
 @pytest.mark.edge
 def test_a_vanilla_map_post_says_the_base_game_has_no_map_options():
@@ -282,13 +302,14 @@ def test_a_legends_post_and_a_vanilla_roster_post_keep_their_text():
     legends = dict(info_with_map_options(), legends=True)
     assert build_seed_report(*args, legends, "4.2.0", roster=ROSTER, game_map=MAP_9_PORTS) == \
         build_seed_report(*args, info_with_map_options(), "4.2.0", roster=ROSTER, game_map=MAP_9_PORTS)
-    vanilla = dict(info_with_map_options(), legends=False, map_options={})
-    assert build_seed_report(*args, vanilla, "4.2.0", roster=ROSTER) == TODAY_ANY_MAP
+    vanilla = dict(info_with_map_options(), legends=False, map_options={}, recruit_options={})
+    assert build_seed_report(*args, vanilla, "4.2.0", roster=ROSTER) == TODAY_ANY_MAP.replace(
+        "Battle Sisters: Enabled\n", ""), "the base game has no option for women"
 
 
 def _base_game_info(**changes):
-    return dict(info_with_map_options(), legends=False, map_options={}, mods=[], version="Vanilla 1.5.2.3",
-                build_name=None, **changes)
+    return dict(info_with_map_options(), legends=False, map_options={}, recruit_options={}, mods=[],
+                version="Vanilla 1.5.2.3", build_name=None, **changes)
 
 
 @pytest.mark.edge

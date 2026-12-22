@@ -1,16 +1,16 @@
-"""The Map Options the player saved in Battle Brothers' Mod Options, read from MSU's save file.
+"""The Mod Options of Legends the player saved in Battle Brothers, read from MSU's save file.
 
 MSU (the mod that gives every mod its Mod Options menu) saves the player's settings in
 <Documents>\\Battle Brothers\\savegames\\MSU#mod_msu#ModSettings.sav: one serialized Squirrel value, an array that
-holds {mod id: {setting id: value}}. This module only reads that file (stdlib, no writes). The map search takes the
-seven Legends Map Options from it, so a search builds the maps the player's own settings give.
+holds {mod id: {setting id: value}}. This module only reads that file (stdlib, no writes). A search takes the options of
+Legends that change a seed (legends_options) from it, so it gives the brothers and the maps of the player's own settings.
 """
 import ctypes
 import struct
 from pathlib import Path
 
-# The seven Legends Map Options (mod_legends), as MSU stores them.
-MAP_OPTION_KEYS = ("LandRatio", "Water", "Snowline", "Settlements", "Factions", "StackCitadels", "AllTradeLocations")
+from .legends_options import CHOICE, YES_NO
+
 MOD_ID = "mod_legends"
 SAVE_FILE = "MSU#mod_msu#ModSettings.sav"
 SAVE_NAME = b"MSU#mod_msu#ModSettings"          # the name MSU writes into the header
@@ -104,10 +104,12 @@ def parse(data):
     return top[0]
 
 
-def read_map_options(path=None):
-    """The Map Options the player saved, as {key: value} for the keys the file holds: numbers as int (a whole float
-    too), booleans as bool. Missing keys and nulls are left out. None when the file is missing or unreadable or holds
-    no mod_legends settings. The default path is the player's own save file. Never raises: the GUI starts with it."""
+def read_options(options, path=None):
+    """The values the player saved for these options (legends_options), as {key: value}: numbers as int (a whole float
+    too), yes / no as bool, choices as text. A text that the option does not have (one of another Legends) comes back as
+    it is: the game keeps it too, until a campaign is loaded, so no value of the list is right. An option the file does
+    not hold, and a value of another kind, is left out. None when the file is missing or unreadable or holds no
+    mod_legends settings. The default path is the player's own save file. Never raises: the GUI starts with it."""
     try:
         if path is None:
             path = settings_path()
@@ -117,14 +119,18 @@ def read_map_options(path=None):
     settings = mods.get(MOD_ID)
     if settings is None:
         return None
-    options = {}
-    for key in MAP_OPTION_KEYS:
-        value = settings.get(key)
-        if isinstance(value, float) and value.is_integer():
-            value = int(value)
-        if isinstance(value, (bool, int, float)):
-            options[key] = value
-    return options
+    out = {}
+    for option in options:
+        value = settings.get(option.key)
+        if option.kind == CHOICE:
+            if isinstance(value, str):
+                out[option.key] = value
+        elif option.kind == YES_NO:
+            if isinstance(value, bool):
+                out[option.key] = value
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            out[option.key] = int(value) if float(value).is_integer() else value
+    return out
 
 
 def settings_path(documents=None):

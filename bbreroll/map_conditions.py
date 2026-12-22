@@ -8,7 +8,8 @@ no condition. A port is the game's own settlement flag IsCoastal. Southern ports
 (the city states); northern ports are the other ports in the north band (the top `north_band` percent of the map's
 rows, see mapgen.in_north_band).
 
-limits() is the most the scripts can place, not what maps usually have. limits(vanilla=True) is Vanilla's: its settlement
+limits() is the most the scripts can place, not what maps usually have. Legends 19 and 20 split the settlements
+differently: `legends` is the version ("19.4.22"; None: the newest one). limits(vanilla=True) is Vanilla's: its settlement
 lists have fixed Amounts (VANILLA_LISTS), and these are maxima: a list gives up after 3000 tries, so a map can have
 fewer towns. No Map Option acts on them. CHECKPOINT V (bb_seedlab MODLOG, 2026-10-24) found 19-22 towns on each of 40
 Vanilla maps: villages fell short on 18 of them, strongholds (6) and city states (3) were always complete.
@@ -24,24 +25,22 @@ The survey (bb_seedlab MODLOG "MAP SURVEY
 No surveyed map was above its limit (also not 100 maps at Settlements 27).
 """
 import math
+from itertools import combinations
 
+from bbseed import legends_options
 from bbseed.mapgen import (DEFAULT_NORTH_BAND, PORT_KEYS, PORT_LABELS, TOWN_TYPE_KEYS, TOWN_TYPE_LABELS,  # noqa: F401
                            counts, failure)
 from bbseed.sq.runtime import f32
 
 TOWN_TYPES = TOWN_TYPE_LABELS
 
-# Legends' Map Options (mod_legends/register/modsettings.nut:16-25) with their defaults, by the keys the seed post
-# uses (seed_report._MAP_OPTION_LABELS).
-MAP_OPTION_DEFAULTS = {"LandRatio": 50, "Water": 38, "Snowline": 85, "Settlements": 19, "Factions": 3,
-                       "StackCitadels": False, "AllTradeLocations": False}
-SETTLEMENTS_RANGE = (19, 27)          # RangeSetting("Settlements", 19, 19, 27, 1, ...)
+_OPTIONS = {option.key: option for option in legends_options.MAP_OPTIONS}
 
-# Legends 19.4.22 Const.World.Settlements.LegendsWorldMaster (mod_legends/!config/world.nut:79-156), in order:
+# Const.World.Settlements.LegendsWorldMaster of Legends 19.4.22 and 20.0.9 (mod_legends/!config/world.nut), in order:
 # (town type of every town the list makes, Ratio, Sizes as (Size, Ratio, MinAmount)). The kind of each list comes
 # from its Types (mod_legends/!!config/world_settlements.nut): Legends_villages_coast and Legends_villages are
 # legends_village scripts (IsMilitary false), Legends_fortifications are legends_fort scripts (IsMilitary true),
-# Legends_citystates is city_state (isSouthern). A game test checks this table against the game's.
+# Legends_citystates is city_state (isSouthern). Game tests check this table against both games.
 LEGENDS_LISTS = (
     ("civil", 0.20, ((1, 5, 1), (2, 3, 1), (3, 2, 1))),            # Legends_villages_coast
     ("civil", 0.50, ((1, 5, 1), (2, 3, 1), (3, 2, 2))),            # Legends_villages
@@ -65,46 +64,56 @@ VANILLA_LISTS = (
 )
 
 
-def _settlements_raw(map_options):
-    """The Settlements value as given (the default when missing); ValueError for a key that is not a Map Option
-    (a programming error, e.g. the lab's "mod_legends:Settlements" form)."""
+def _town_options(map_options):
+    """({"Settlements": n, "Factions": n}, texts of the values the game does not allow): the Map Options the numbers of
+    towns depend on, the default for a missing one. ValueError for a key that is not a Map Option (a programming error,
+    e.g. the lab's "mod_legends:Settlements" form)."""
     opts = map_options or {}
-    unknown = set(opts) - set(MAP_OPTION_DEFAULTS)
+    unknown = set(opts) - set(_OPTIONS)
     if unknown:
-        raise ValueError("unknown Map Options %s (known: %s)" % (sorted(unknown), ", ".join(MAP_OPTION_DEFAULTS)))
-    return opts.get("Settlements", MAP_OPTION_DEFAULTS["Settlements"])
+        raise ValueError("unknown Map Options %s (known: %s)" % (sorted(unknown), ", ".join(_OPTIONS)))
+    values, bad = {}, []
+    for option in (_OPTIONS["Settlements"], _OPTIONS["Factions"]):
+        raw = opts.get(option.key, option.default)
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            value = None
+        if value is not None and option.low <= value <= option.high:
+            values[option.key] = value
+        else:
+            bad.append("%s: set a value from %d to %d. Your value is %s." % (option.label, option.low, option.high, raw))
+    return values, bad
 
 
-def _settlements_value(raw):
-    """The Settlements value as an int in SETTLEMENTS_RANGE, or None when it is not one."""
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return value if SETTLEMENTS_RANGE[0] <= value <= SETTLEMENTS_RANGE[1] else None
+def _splits(town_options, legends):
+    """Every way the scripts can split the settlements over LEGENDS_LISTS: [[number per list], ...]. A share is
+    Settlements * Ratio (Squirrel floats are 32-bit, as here).
+
+    Legends 19 (worldmap_generator.nut hook :388-436): one way, each share rounded up (:399).
+    Legends 20 (:449-525): the whole part of each share, for the strongholds at least one per faction (:463). The
+    settlements left over go to lists whose share has a rest, by a draw, one each at most (:473-492)."""
+    settlements = town_options["Settlements"]
+    shares = [f32(f32(settlements) * f32(ratio)) for _kind, ratio, _sizes in LEGENDS_LISTS]
+    if legends_options.generation(legends) == 19:
+        return [[math.ceil(share) for share in shares]]
+    numbers = [max(town_options["Factions"], int(share)) if kind == "military" else int(share)
+               for (kind, _ratio, _sizes), share in zip(LEGENDS_LISTS, shares)]
+    with_rest = [i for i, share in enumerate(shares) if int(f32(f32(share - numbers[i]) * 10000)) > 0]
+    left = min(max(0, settlements - sum(numbers)), len(with_rest))
+    return [[n + (i in lucky) for i, n in enumerate(numbers)] for lucky in combinations(with_rest, left)]
 
 
-def _settlements(map_options):
-    """The Settlements Map Option (an int in SETTLEMENTS_RANGE); ValueError for an unknown key or a bad value."""
-    raw = _settlements_raw(map_options)
-    value = _settlements_value(raw)
-    if value is None:
-        raise ValueError("Settlements %r: the game allows %d..%d" % (raw, *SETTLEMENTS_RANGE))
-    return value
+def _placements(numbers):
+    """The placement calls of buildSettlements for these numbers per list (_splits), the same in Legends 19 and 20:
+    (kind, {size: MinAmount summed}, the random calls, the sizes a random call can pick) per list.
 
-
-def _placements(settlements):
-    """The placement calls of Legends' buildSettlements (worldmap_generator.nut hook :388-436), per list:
-    (kind, {size: MinAmount summed}, the random calls, the sizes a random call can pick).
-
-    Per list: num = Math.ceil(Settlements * Ratio) (:399; Squirrel floats are 32-bit, as here); one addSettlement per
-    MinAmount of each size, each one num-- (:407-414); then `while (num > 0)` one more call per num (:416-431), whose
-    size is drawn: r = rand(1, 10) picks the first size whose running Ratio total reaches r (a size is never picked
-    when the totals before it reach 10). addSettlement (:247-386) places at most one town per call (it gives up after
+    Per list: one addSettlement per MinAmount of each size, each one num--; then `while (num > 0)` one more call per
+    num, whose size is drawn: r = rand(1, 10) picks the first size whose running Ratio total reaches r (a size is never
+    picked when the totals before it reach 10). addSettlement places at most one town per call (it gives up after
     3000 tries). Every list makes MinAmount towns first, so its calls are max(num, sum of MinAmount)."""
     out = []
-    for kind, ratio, sizes in LEGENDS_LISTS:
-        num = math.ceil(f32(f32(settlements) * f32(ratio)))
+    for (kind, _ratio, sizes), num in zip(LEGENDS_LISTS, numbers):
         mins = {}
         for size, _r, minimum in sizes:
             mins[size] = mins.get(size, 0) + minimum
@@ -118,45 +127,61 @@ def _placements(settlements):
     return out
 
 
-def limits(map_options=None, vanilla=False):
+def limits(map_options=None, vanilla=False, legends=None):
     """The most of each condition one map can have with these Map Options (None: Legends' defaults), in the shape of
-    counts(): {"ports", "ports_south", "ports_north", "towns": {key: n}}. Only Settlements changes it: the other
-    options act on the terrain or after the towns, never on the number of placement calls.
+    counts(): {"ports", "ports_south", "ports_north", "towns": {key: n}}. Only Settlements changes it, on Legends 20
+    Factions too: the other options act on the terrain or after the towns, never on the number of placement calls.
     vanilla=True: Vanilla's limits, from VANILLA_LISTS (see above). Vanilla has no Map Option for its towns, so
     map_options is not read then.
 
-    Per town type: the MinAmount calls of its lists plus all of their random calls (see _placements). Ports: every
-    list holds a type that can stand at the sea (the coastal fishing village and coast fort, the city state is
-    IsFlexible), and the port flag comes from the tile's neighbours and the open sea (settlement.updateProperties),
-    so the scripts give no tighter bound than the town count: ports <= all towns, southern ports <= city states,
-    northern ports <= the towns that are not southern. Vanilla's bound is the same: every town may be a port."""
+    Per town type: the MinAmount calls of its lists plus all of their random calls (see _placements), in the split of
+    the settlements that has the most of them. Ports: every list holds a type that can stand at the sea (the coastal
+    fishing village and coast fort, the city state is IsFlexible), and the port flag comes from the tile's neighbours
+    and the open sea (settlement.updateProperties), so the scripts give no tighter bound than the town count: ports <=
+    all towns, southern ports <= city states, northern ports <= the towns that are not southern. Vanilla's bound is the
+    same: every town may be a port."""
     if vanilla:
         towns = dict.fromkeys(TOWN_TYPE_KEYS, 0)
         for key, amount in VANILLA_LISTS:
             towns[key] += amount
         total = sum(amount for _key, amount in VANILLA_LISTS)
-        return {"ports": total, "ports_south": towns["city_state"], "ports_north": total - towns["city_state"],
-                "towns": towns}
-    towns = dict.fromkeys(TOWN_TYPE_KEYS, 0)
-    total = 0             # not the sum of the size limits: a random call makes one town of ONE size
-    for kind, mins, extra, pickable in _placements(_settlements(map_options)):
-        calls = sum(mins.values()) + extra
-        total += calls
-        if kind == "civil":
-            for size, n in mins.items():
-                towns["size%d" % size] += n + (extra if size in pickable else 0)
-        else:
-            towns[kind] += calls
+        return _with_ports(total, towns)
+    town_options, bad = _town_options(map_options)
+    if bad:
+        raise ValueError(" ".join(bad))
+    return _most([_placements(numbers) for numbers in _splits(town_options, legends)])
+
+
+def _with_ports(total, towns):
     return {"ports": total, "ports_south": towns["city_state"], "ports_north": total - towns["city_state"],
             "towns": towns}
 
 
-def _civil_fits(want, settlements):
+def _most(splits):
+    """limits() from the _placements of every split."""
+    most, most_total = dict.fromkeys(TOWN_TYPE_KEYS, 0), 0
+    for placements in splits:
+        towns = dict.fromkeys(TOWN_TYPE_KEYS, 0)
+        total = 0             # not the sum of the size limits: a random call makes one town of ONE size
+        for kind, mins, extra, pickable in placements:
+            calls = sum(mins.values()) + extra
+            total += calls
+            if kind == "civil":
+                for size, n in mins.items():
+                    towns["size%d" % size] += n + (extra if size in pickable else 0)
+            else:
+                towns[kind] += calls
+        most = {key: max(n, towns[key]) for key, n in most.items()}
+        most_total = max(most_total, total)
+    return _with_ports(most_total, most)
+
+
+def _civil_fits(want, placements):
     """Can one map have at least want[size] villages / towns / cities (want: {1: n, 2: n, 3: n}) at the same time?
     The civil lists make their MinAmount towns of each size first; what is more must come from their random calls,
     each of which makes one town of one size. Hall's condition over every set of sizes: the towns missing in those
     sizes fit into the random calls of the lists that can pick one of them."""
-    lists = [(mins, extra, pickable) for kind, mins, extra, pickable in _placements(settlements) if kind == "civil"]
+    lists = [(mins, extra, pickable) for kind, mins, extra, pickable in placements if kind == "civil"]
     made = {}
     for mins, _e, _p in lists:
         for size, n in mins.items():
@@ -171,6 +196,9 @@ def _civil_fits(want, settlements):
     return True
 
 
+_TOGETHER = "%s: a map cannot have all of these together with these Map Options."
+
+
 def _maximum(label, most, asked, vanilla):
     """The text of a condition above what one map can have. Vanilla has no Map Options to name."""
     if vanilla:
@@ -178,20 +206,21 @@ def _maximum(label, most, asked, vanilla):
     return "%s: a map has a maximum of %d with these Map Options. Your condition is %d." % (label, most, asked)
 
 
-def problems(map_criteria, map_options=None, vanilla=False):
+def problems(map_criteria, map_options=None, vanilla=False, legends=None):
     """Map conditions no seed can meet, as texts for the GUI's pre-search check; [] when the search can run.
-    Legends: with these Map Options (None: Legends' defaults). vanilla=True: the base game's maxima
-    (limits(vanilla=True)); it has no Map Options, so none are read, and no joint check runs (each of its lists
-    makes one town type)."""
+    Legends: with these Map Options (None: Legends' defaults) on this version (as in limits). vanilla=True: the base
+    game's maxima (limits(vanilla=True)); it has no Map Options, so none are read, and no joint check runs (each of its
+    lists makes one town type)."""
     c = map_criteria or {}
+    splits = []
     if vanilla:
         lim = limits(vanilla=True)
     else:
-        raw = _settlements_raw(map_options)
-        settlements = _settlements_value(raw)
-        if settlements is None:
-            return ["Settlements: set a value from %d to %d. Your value is %s." % (*SETTLEMENTS_RANGE, raw)]
-        lim = limits({"Settlements": settlements})
+        town_options, bad = _town_options(map_options)
+        if bad:
+            return bad
+        splits = [_placements(numbers) for numbers in _splits(town_options, legends)]
+        lim = _most(splits)
     out = []
     want = {key: c.get(key) or 0 for key in PORT_KEYS}
     want_towns = {key: (c.get("towns") or {}).get(key) or 0 for key in TOWN_TYPE_KEYS}
@@ -212,12 +241,16 @@ def problems(map_criteria, map_options=None, vanilla=False):
         if want_towns[key] > lim["towns"][key]:
             over = True
             out.append(_maximum(TOWN_TYPES[key], lim["towns"][key], want_towns[key], vanilla))
-    if vanilla:             # each Vanilla list makes one town type: the maxima hold together
+    if vanilla or over:     # each Vanilla list makes one town type: the maxima hold together
         return out
     civil = {size: want_towns["size%d" % size] for size in (1, 2, 3)}
-    if not over and not _civil_fits(civil, settlements):
-        out.append("Villages, Towns and Cities: a map cannot have all of these together with these Map Options.")
+    fits = [placements for placements in splits if _civil_fits(civil, placements)]
+    if not fits:
+        out.append(_TOGETHER % "Villages, Towns and Cities")
+    elif not any(_most([placements])["towns"]["military"] >= want_towns["military"] for placements in fits):
+        out.append(_TOGETHER % "Strongholds, Villages, Towns and Cities")
     return out
+
 
 
 def map_line(summary, north_band=DEFAULT_NORTH_BAND):

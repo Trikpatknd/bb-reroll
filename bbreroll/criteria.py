@@ -12,6 +12,7 @@ A numeric slot row replaces the "*" row for that brother (it is not merged with 
 """
 import re
 
+from bbseed import legends_ids
 from bbseed.mapgen import MAP_NOT_BUILT
 
 STATS = ["hp", "fat", "res", "init", "msk", "rsk", "mdf", "rdf"]
@@ -29,8 +30,8 @@ DEFAULT_BANNED = [
     "superstitious", "tiny", "weasel",
     # Legends-added bad traits (11)
     "legend_cannibalistic", "legend_deathly_spectre", "legend_double_tongued",
-    "legend_fear_dark", "legend_fear_nobles", "legend_fleshless", "legend_heavy",
-    "legend_predictable", "legend_rotten_flesh", "legend_slack",
+    "legend_nyctophobia", "legend_fear_nobles", "legend_fleshless", "legend_lumbering",
+    "legend_predictable", "legend_rotting_flesh", "legend_slack",
     "legend_withering_aura",
 ]
 DEFAULT_REQUIRED = [
@@ -41,8 +42,8 @@ DEFAULT_REQUIRED = [
     "teamplayer", "tough",
     # Legends-added good traits (13)
     "legend_aggressive", "legend_ambitious", "legend_arena_champion",
-    "legend_arena_invictus", "legend_beastslayers", "legend_gift_of_people",
-    "legend_martial", "legend_natural", "legend_pragmatic", "legend_seductive",
+    "legend_arena_invictus", "legend_natural_order", "legend_charming",
+    "legend_martial", "legend_talented", "legend_pragmatic", "legend_seductive",
     "legend_steady_hands", "legend_sureshot",
     "legend_unpredictable",
 ]
@@ -126,11 +127,12 @@ def explain_failure(reason: str, display=None, background_names=None) -> str:
 
 
 def sanitize_trait(name: str) -> str:
-    """A typed trait name as a trait ID ([a-z0-9_]): 'Iron Lungs' -> 'iron_lungs'."""
+    """A typed trait name as a trait ID ([a-z0-9_]): 'Iron Lungs' -> 'iron_lungs'. An ID of Legends 19 gives the one of
+    today (bbseed/legends_ids.py)."""
     s = name.strip().lower()
     s = re.sub(r"[\s\-]+", "_", s)
     s = re.sub(r"[^a-z0-9_]", "", s)
-    return s.strip("_")
+    return legends_ids.trait(s.strip("_"))
 
 
 def id_to_display(trait_id: str) -> str:

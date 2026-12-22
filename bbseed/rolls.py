@@ -3,8 +3,9 @@
 A recruit's base stats are rolled once, in character_background.buildAttributes(), from a range
 per stat: the base game rolls once evenly in [low, high] (its own base ranges plus the
 background's onChangeAttributes()); Legends rolls twice and averages, (rand + rand) / 2 in
-integers, from Legends.Backgrounds.BaseAttr plus the female adjustment (Battle Sisters), the
-background's onChangeAttributes() and the attributes of the recruit's perk trees. Measured on
+integers, from Legends.Backgrounds.BaseAttr plus the female adjustment (Legends 19: Battle Sisters;
+Legends 20: Gender Stat Difference), the background's onChangeAttributes() and the attributes of the
+recruit's perk trees. Measured on
 15,000 Legends recruits, the background decides most of a stat; the seed only picks where in
 that range the roll lands. So a roll's tier is its place in that background's own distribution:
 
@@ -62,7 +63,12 @@ foreach (cls in tables)
         local ret = build.acall(args);
         local actor = this.getContainer().getActor();
         local a;
-        if (legends)
+        if (legends && "Hiring" in actor.m && "AttributeLimits" in actor.m.Hiring)
+        {
+            // Legends 20 keeps the ranges that it rolled in, with what each Mod Option did to them
+            a = actor.m.Hiring.AttributeLimits;
+        }
+        else if (legends)
         {
             local tag = vargv.len() > 0 ? vargv[0] : null;
             a = add(::Legends.Backgrounds.BaseAttr.resolve(tag), null);

@@ -120,9 +120,68 @@ LEGENDS_MODS = ["mod_legends-19.4.22.zip", "mod_legends-assets-19.4.3.zip", "mod
 
 def _installed(monkeypatch, **found):
     base = {"data": Path("X:/Battle Brothers/data"), "game_version": "1.5.2.3", "reroll_mod": [], "dlc_complete": True,
-            "mods": [], "legends": False}
+            "mods": [], "legends": False, "legends_version": "19.4.22" if found.get("legends") else None,
+            "legends_settings": None}
     monkeypatch.setattr(profiles, "installed_summary", lambda game_data=None: dict(base, **found))
     O.refresh()
+
+
+# ---------------------------------------------------------------- Legends 19 and 20
+@pytest.fixture
+def installed(monkeypatch):
+    yield lambda **found: _installed(monkeypatch, **found)
+    monkeypatch.undo()
+    O.refresh()
+
+
+@pytest.mark.core
+def test_the_names_are_those_of_the_installed_legends(installed):
+    """Legends 20 calls the Original Beggar Challenge "Beggar" and has no Scaling Beggar Challenge."""
+    beggars = {"Original Beggar Challenge", "Scaling Beggar Challenge", "Beggar"}
+    installed(legends=True, mods=["mod_legends.zip"], legends_version="19.4.22")
+    assert beggars & set(O.names_for("Legends")) == beggars - {"Beggar"}
+    installed(legends=True, mods=["mod_legends.zip"], legends_version="20.0.9")
+    assert beggars & set(O.names_for("Legends")) == {"Beggar"} and len(O.names_for("Legends")) == 34
+    assert not beggars & set(O.names_for("Vanilla"))
+
+
+@pytest.mark.edge
+def test_a_saved_name_of_the_other_legends_becomes_this_ones(installed):
+    installed(legends=True, mods=["mod_legends.zip"], legends_version="20.0.9")
+    assert O.current_name("Original Beggar Challenge", "Legends") == "Beggar"
+    assert O.current_name("Scaling Beggar Challenge", "Legends") == "Scaling Beggar Challenge", "it is gone"
+    assert O.current_name("Sisterhood", "Legends") == "Sisterhood" and O.current_name("Nobody", "Legends") == "Nobody"
+    installed(legends=True, mods=["mod_legends.zip"], legends_version="19.4.23")
+    assert O.current_name("Beggar", "Legends") == "Original Beggar Challenge"
+    assert O.current_name("Trading Caravan", "Vanilla") == "Trading Caravan"
+
+
+@pytest.mark.core
+def test_the_options_are_those_of_the_installed_legends(installed):
+    def keys(options):
+        return [option.key for option in options]
+    installed(legends=True, mods=["mod_legends.zip"], legends_version="19.4.22")
+    assert O.legends_version("Legends") == "19.4.22" and O.legends_version("Vanilla") is None
+    assert keys(O.map_options("Legends"))[:2] == ["LandRatio", "Water"]
+    assert keys(O.recruit_options("Legends")) == ["GenderEquality"]
+    assert O.map_options("Vanilla") == () == O.recruit_options("Vanilla") == O.map_options("no such setup")
+    installed(legends=True, mods=["mod_legends.zip"], legends_version="20.0.9")
+    assert keys(O.map_options("Legends"))[0] == "WaterLevel" and len(O.recruit_options("Legends")) == 3
+    installed(legends=True, mods=["mod_legends.zip"], legends_version="20.0.9",
+              legends_settings={"Settlements", "GenderStatDifference"})
+    assert keys(O.map_options("Legends")) == ["Settlements"]
+    assert keys(O.recruit_options("Legends")) == ["GenderStatDifference"]
+
+
+@pytest.mark.edge
+def test_maps_of_an_unknown_legends_version_are_not_verified(installed):
+    """No version must not count as the base game."""
+    installed(legends=True, mods=[], legends_version=None)
+    assert O.verified_for_maps("Legends") is False and O.verified_for_maps("Vanilla") is True
+    installed(legends=True, mods=LEGENDS_MODS, legends_version="20.0.10")
+    assert O.verified_for_maps("Legends") is False and "Deserters" not in O.names_for("Legends")
+    installed(legends=True, mods=LEGENDS_MODS, legends_version="20.0.9")
+    assert O.verified_for_maps("Legends") is True and "Deserters" in O.names_for("Legends")
 
 
 @pytest.mark.edge
@@ -140,7 +199,7 @@ def test_deserters_are_offered_only_where_the_maps_are_verified(monkeypatch):
         # a mod beyond Legends' own set, another Legends version, another game version
         _installed(monkeypatch, mods=LEGENDS_MODS + ["mod_other-1.0.zip"], legends=True)
         assert "Deserters" not in O.names_for("Legends") and "Deserters" in O.names_for("Vanilla")
-        _installed(monkeypatch, mods=["mod_legends-19.5.0.zip"] + LEGENDS_MODS[1:], legends=True)
+        _installed(monkeypatch, mods=["mod_legends-19.5.0.zip"] + LEGENDS_MODS[1:], legends=True, legends_version="19.5.0")
         assert "Deserters" not in O.names_for("Legends")
         _installed(monkeypatch, mods=LEGENDS_MODS, legends=True, game_version="1.5.3.0")
         assert "Deserters" not in O.names_for("Legends") and "Deserters" not in O.names_for("Vanilla")
@@ -151,6 +210,7 @@ def test_deserters_are_offered_only_where_the_maps_are_verified(monkeypatch):
         O.refresh()
         assert not O.verified_for_maps("Vanilla") and O.names_for("Vanilla") == [
             n for n in O.BUILT_IN if n != "Deserters" and not O.is_legends_only(n)]
+        assert O.legends_version("Legends") is None and O.map_options("Legends") == ()
     finally:
         monkeypatch.undo()
         O.refresh()

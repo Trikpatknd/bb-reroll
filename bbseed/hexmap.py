@@ -785,8 +785,9 @@ class HexMap:
         self.resize(_to_int(x), _to_int(y))
 
     def _count_type(self, this, types):
-        # The scripts pass an array of terrain types. UNVERIFIED: compared with Tile.Type only (vanilla's
-        # desert count also lists a TerrainTacticalType value; Legends' own count does not use this native).
+        # The scripts pass an array of terrain types. Compared with Tile.Type only: Vanilla's desert count also lists a
+        # TerrainTacticalType value (DesertHills), and it agrees with the game on 189 rejected and 40 accepted worlds
+        # (bb_seedlab MODLOG "CHECKPOINT V"). Legends 20 asks with the same list; Legends 19 counts in its own loop.
         wanted = set(types) if isinstance(types, list) else {types}
         n = 0
         for t in self.tiles:

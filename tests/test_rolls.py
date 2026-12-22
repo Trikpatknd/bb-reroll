@@ -60,6 +60,47 @@ def test_roll_criteria_follow_the_slot_rules():
         "no bro3 in this origin's roster"
 
 
+# Legends 20 without the option for the other base stats of women: the parts of the game that the wrapper touches.
+_NO_OPTION = """
+::Legends <- {Backgrounds = {BaseAttr = {Female = {}}}, Mod = {ModSettings = {
+    function hasSetting(id) { return false; }
+    function getSetting(id) { throw "Key '" + id + "' not found"; }
+}}};
+::brother <- {
+    m = {Hiring = {AttributeLimits = {}}},
+    function getGender() { return 1; }
+    function getBaseProperties() { return ::rolled; }
+};
+::rolled <- {Hitpoints = 43, Stamina = 110, Bravery = 31, Initiative = 101, MeleeSkill = 48, RangedSkill = 33,
+             MeleeDefense = 1, RangedDefense = 2};
+::background <- {
+    function getContainer() { return {function getActor() { return ::brother; }}; }
+    function onChangeAttributes() { return {}; }
+    function buildAttributes(tag = null, attributes = null)
+    {
+        ::brother.m.Hiring.AttributeLimits <- {Hitpoints = [40, 50], Stamina = [100, 110], Bravery = [30, 40],
+            Initiative = [100, 110], MeleeSkill = [47, 57], RangedSkill = [32, 42], MeleeDefense = [0, 5], RangedDefense = [0, 5]};
+        return "weights";
+    }
+};
+"""
+
+
+@pytest.mark.dirty
+def test_a_legends_without_the_option_for_women_still_has_ranges():
+    """The game keeps the ranges that it rolled in (Hiring.AttributeLimits). They hold what each option did."""
+    from bbseed import rolls
+    from bbseed.sq.vm import VM
+    vm = VM()
+    vm.run(_NO_OPTION, "no_option.nut")
+    background = vm.root.get("background")
+    vm.compile(rolls._WRAP, "rolls_wrap").invoke(vm.root, ([background],))
+    assert str(vm.compile("return ::background.buildAttributes();", "build").invoke(vm.root, ())) == "weights"
+    ((_who, ranges, rolled),) = [list(entry) for entry in vm.root.get("BBR_RollLog")]
+    assert [list(r) for r in ranges] == [[40, 50], [100, 110], [30, 40], [100, 110], [47, 57], [32, 42], [0, 5], [0, 5]]
+    assert list(rolled) == [43, 110, 31, 101, 48, 33, 1, 2]
+
+
 @pytest.mark.dirty
 def test_parse_tiers():
     assert parse_tiers("msk:high res:mid") == {"msk": "high", "res": "mid"}

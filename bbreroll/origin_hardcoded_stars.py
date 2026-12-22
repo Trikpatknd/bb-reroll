@@ -1,6 +1,7 @@
 """Per-origin hardcoded talent stars, sourced from Legends 19.3.24, re-checked against 19.4.22
 and corrected on 2026-10-15 from what the game's own scripts give (bbseed/catalog.py: 12 origins
-had fixed stars missing). The GUI uses the catalog of the installed game when it has one; this
+had fixed stars missing). Checked against 20.0.9 the same way on 2026-12-22: two origins are not
+the same (LEGENDS_20). The GUI uses the catalog of the installed game when it has one; this
 table is only the fallback until that catalog is built.
 
 For each origin keyed by its GUI display name (matching ORIGINS in offline_origins.py),
@@ -17,6 +18,8 @@ Some slots have fixed stars AND a talent roll on top (ROLLED_ON_TOP, e.g. Berser
 MSK 3, then two more stats rolled): there only the listed stats are known; the others can still
 get stars.
 """
+
+from bbseed.legends_options import generation
 
 ORIGIN_HARDCODED_STARS: dict[str, list[dict[str, int]]] = {
     # Vanilla origins (Legends-hooked)
@@ -39,6 +42,7 @@ ORIGIN_HARDCODED_STARS: dict[str, list[dict[str, int]]] = {
     # { return false; }`)
     "Adventuring Party":         [{"hp":3}, {"init":2,"msk":2}, {"msk":3,"mdf":3}, {"fat":2}, {"res":3,"msk":3}, {"fat":2,"rsk":3}],
     "Assassin":                  [{"init":3,"msk":2,"rsk":1}],
+    "Beggar":                    [{}],  # Legends 20
     "Berserker":                 [{"hp":3,"msk":3}],
     "Crusader":                  [{"msk":3,"mdf":3}],
     "Escaped Slaves":            [{"res":3,"msk":1,"rdf":3}, {}, {"init":2,"res":2,"rsk":2}, {}, {}],  # requires Blazing Deserts DLC
@@ -60,7 +64,13 @@ ORIGIN_HARDCODED_STARS: dict[str, list[dict[str, int]]] = {
     "The Troupe":                [{"rdf":3}, {}, {}, {}],
 }
 
-# Slots (1-based) with fixed stars plus a talent roll on top (Legends 19.4.22).
+# Where Legends 20 (20.0.9) is not the same. None = the brother gets no stars at all.
+LEGENDS_20: dict[str, list[dict[str, int] | None]] = {
+    "Risen Legion":              [None] * 8,
+    "The Cabal":                 [{"res":1,"init":1}, {"hp":2,"mdf":1,"rdf":1}, {"msk":1,"rsk":2}, {}],
+}
+
+# Slots (1-based) with fixed stars plus a talent roll on top (the same in Legends 19.4.22 and 20.0.9).
 ROLLED_ON_TOP: dict[str, set[int]] = {
     "Adventuring Party": {1, 2, 3, 4, 5, 6}, "Assassin": {1}, "Berserker": {1}, "Crusader": {1},
     "The Inquisition": {2}, "Master Necromancer": {1}, "Noble": {1}, "Ranger": {1, 2}, "Seer": {1},
@@ -68,16 +78,24 @@ ROLLED_ON_TOP: dict[str, set[int]] = {
 }
 
 
-def summarize(origin: str) -> str:
-    slots = ORIGIN_HARDCODED_STARS.get(origin)
-    if slots is None:
+def slots(origin: str, legends: str | None = None) -> list | None:
+    """The brothers of an origin in a Legends version (None: the newest). None for an unknown origin."""
+    table = LEGENDS_20 if generation(legends) >= 20 else {}
+    return table.get(origin, ORIGIN_HARDCODED_STARS.get(origin))
+
+
+def summarize(origin: str, legends: str | None = None) -> str:
+    brothers = slots(origin, legends)
+    if brothers is None:
         return f"There is no data for {origin}."
-    if not slots:
+    if not brothers:
         return f"The brothers of {origin} change with the seed."
-    hardcoded = [(i + 1, d) for i, d in enumerate(slots) if d]
-    rolled = [i + 1 for i, d in enumerate(slots) if not d]
+    if all(d is None for d in brothers):
+        return f"The brothers of {origin} get no stars."
+    hardcoded = [(i + 1, d) for i, d in enumerate(brothers) if d]
+    rolled = [i + 1 for i, d in enumerate(brothers) if not d]
     if not hardcoded:
-        return f"All {len(slots)} brothers get random stars."
+        return f"All {len(brothers)} brothers get random stars."
     lines = ["Fixed stars (the seed cannot change them):"]
     on_top = ROLLED_ON_TOP.get(origin, set())
     for slot_num, stars in hardcoded:
@@ -90,8 +108,8 @@ def summarize(origin: str) -> str:
     return "\n".join(lines)
 
 
-def conflicts(origin: str, stars_by_slot: dict) -> list:
-    """Return user criteria that the origin's hardcoded stars make impossible.
+def conflicts(origin: str, stars_by_slot: dict, legends: str | None = None) -> list:
+    """Return user criteria that the origin's hardcoded stars make impossible (legends = the version, None the newest).
 
     `stars_by_slot` is the shape the GUI/.nut use:
         {"*": {stat: min, ...}, "1": {stat: min, ...}, ...}
@@ -106,14 +124,14 @@ def conflicts(origin: str, stars_by_slot: dict) -> list:
 
     Returns a list of (slot_number, stat, needed, have) tuples; empty = no
     provable conflict. Rolled slots (empty dict) are skipped — any stat is
-    reachable there.
+    reachable there. A slot with None has no stars at all.
     """
-    slots = ORIGIN_HARDCODED_STARS.get(origin) or []
     on_top = ROLLED_ON_TOP.get(origin, set())
     out = []
-    for idx, hardcoded in enumerate(slots, start=1):
-        if not hardcoded:
+    for idx, hardcoded in enumerate(slots(origin, legends) or [], start=1):
+        if hardcoded == {}:
             continue  # rolled slot — anything is possible
+        hardcoded = hardcoded or {}
         crit = stars_by_slot.get(str(idx))
         if crit is None:
             crit = stars_by_slot.get("*", {})

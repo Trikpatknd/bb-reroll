@@ -14,10 +14,15 @@ behaviour. A test with a failure check beside other checks is two tests: `pytest
 `python -m pytest -m core` runs one category (slow tests too); `-m "core and not slow"` the fast part of it.
 
 Labs: booting a Legends lab takes ~15 s, a Vanilla one ~4 s, so the game tests that only READ a lab share one per
-test session (`legends_lab`, `vanilla_lab` below; the lab is booted by the first test that asks for it). A test that
-needs a fresh or an altered lab (another profile or Mod Options, `watch_rolls()`, a TalentWatch that wraps the player
-class for good) makes its own.
+test session (`legends_lab`, `vanilla_lab`, `legends20_lab` below; the lab is booted by the first test that asks for it).
+A test that needs a fresh or an altered lab (another profile or Mod Options, `watch_rolls()`, a TalentWatch that wraps the
+player class for good) makes its own.
+
+Legends 19 and 20: one game folder holds one Legends version. `legends_lab` needs 19.4.22 in the installed game. The
+Legends 20 tests take the folder that the environment variable BB_REROLL_TEST_GAME_20 names (a second game folder: links
+to the game's data_*.dat and win32\\BattleBrothers.exe, and the zips of Legends 20), else the installed game.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -58,6 +63,8 @@ def _xdist_group(item):
         return "mapgen_vanilla"
     if names & {"legends_lab", "vanilla_lab"}:
         return "labs"
+    if "legends20_lab" in names:
+        return "labs20"
     return {"test_gui_search_start": "gui", "test_offline_map": "offline_map",
             "test_offline_trade": "offline_trade"}.get(item.module.__name__)
 
@@ -135,6 +142,38 @@ def legends_lab():
     if (info["game_version"], info["legends_version"]) != ("1.5.2.3", "19.4.22"):
         pytest.skip("the lab did not load Legends 19.4.22 on 1.5.2.3: %r" % ((info["game_version"], info["legends_version"]),))
     return lab
+
+
+@pytest.fixture(scope="session")
+def legends20_folder():
+    """The game folder with Legends 20 (BB_REROLL_TEST_GAME_20, else the installed game). Skips when there is none."""
+    from bbseed import gamedata, profiles
+    folder = os.environ.get("BB_REROLL_TEST_GAME_20")
+    data = gamedata.as_data_dir(folder) if folder else gamedata.game_data_dir()
+    found = profiles.installed_summary(data) if data is not None else None
+    if not (found and found["game_version"] == "1.5.2.3" and any("mod_legends-20." in m for m in found["mods"])):
+        pytest.skip("no Battle Brothers 1.5.2.3 with Legends 20 (set BB_REROLL_TEST_GAME_20 to such a game folder)")
+    return data
+
+
+def boot_in(folder, mod_settings=None):
+    """Lab("legends", mod_settings) from another game folder, in InBigStack."""
+    from bbseed.lab import Lab, big_stack
+    before = os.environ.get("BBSEED_GAME_DATA")
+    os.environ["BBSEED_GAME_DATA"] = str(folder)
+    try:
+        return InBigStack(big_stack(lambda: Lab("legends", mod_settings)))
+    finally:
+        if before is None:
+            del os.environ["BBSEED_GAME_DATA"]
+        else:
+            os.environ["BBSEED_GAME_DATA"] = before
+
+
+@pytest.fixture(scope="session")
+def legends20_lab(legends20_folder):
+    """One Legends 20 lab (default Mod Options) for the whole session, in InBigStack."""
+    return boot_in(legends20_folder)
 
 
 @pytest.fixture(scope="session")

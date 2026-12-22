@@ -42,33 +42,21 @@ try:
 except Exception:
     notification = None
 
-# Trait ID → display-name map (Lumbering / legend_heavy, etc.).
+# Trait ID → display-name map (Lumbering / legend_lumbering, etc.).
 try:
     from bbreroll.trait_names import TRAIT_NAMES
 except Exception:
     TRAIT_NAMES = {}
 
-# Per-origin hardcoded talent stars (Legends) — drives the info label above the grid
-# and the auto-fill of the stars grid when an origin is picked.
-try:
-    from bbreroll.origin_hardcoded_stars import (
-        ORIGIN_HARDCODED_STARS,
-        summarize as summarize_origin,
-        conflicts as origin_conflicts,
-    )
-except Exception:
-    ORIGIN_HARDCODED_STARS = {}
-    def summarize_origin(_origin: str) -> str:
-        return ""
-    def origin_conflicts(_origin, _stars_by_slot):
-        return []
-
 from bbreroll import offline_origins as O
+from bbreroll import origin_hardcoded_stars     # per origin: the info above the grid and its locked cells, until the catalog is there
 from bbreroll import star_limits
 from bbreroll import backgrounds as background_limits
 from bbreroll import map_conditions
 from bbreroll import map_view
+from bbreroll import mod_options
 from bbreroll import near_view
+from bbreroll import old_settings
 from bbreroll import pypy_addon
 from bbreroll import screens
 from bbreroll import update_check
@@ -80,7 +68,7 @@ from bbreroll.criteria import (
 from bbreroll.seed_report import build_seed_report
 from bbseed import mapdraw
 from bbseed.search import NEAR_MAPS, NEAR_SEEDS, near_key
-from bbseed import msu_settings
+from bbseed import legends_options, msu_settings
 
 ROUTES_PANEL_WIDTH = 380        # the map window's trade routes legend, beside the map (pixels)
 ROUTES_POLL_MS = 100            # how often the window looks for routes a thread has found
@@ -347,7 +335,7 @@ class _TraitEditDialog(ctk.CTkToplevel):
         self._display.pack(fill="x", padx=14)
         self._display.insert(0, current_display)
 
-        ctk.CTkLabel(self, text="Trait ID in the game (for example legend_heavy):",
+        ctk.CTkLabel(self, text="Trait ID in the game (for example legend_lumbering):",
                      anchor="w").pack(fill="x", padx=14, pady=(10, 2))
         self._tid = ctk.CTkEntry(self, width=400)
         self._tid.pack(fill="x", padx=14)
@@ -624,7 +612,6 @@ class App(ctk.CTk):
         self._update_checked_at = None    # when GitHub last answered (time.time()), saved
         self._update_dismissed = None     # the release whose banner the player removed, saved
         self._update_notice = None        # the text of the update banner, once it showed
-        self.sisters_var    = ctk.StringVar(value=O.BATTLE_SISTERS[1])
         self.check_seed_var = ctk.StringVar(value="")
         self.status_var     = ctk.StringVar(value="Ready.")
         self.watch_var      = ctk.StringVar(value="Idle")
@@ -645,9 +632,17 @@ class App(ctk.CTk):
         self._background_ids:        dict[str, dict[str, str]] = {}
         self._background_widgets:    dict[str, "ctk.CTkOptionMenu"] = {}
         self._pending_backgrounds:   dict[str, str] = {}    # saved conditions, until the catalog shows the menus
-        # the Map view: the conditions and the Map Options as the player typed them (bbreroll/map_view.py)
+        # the Map view: the conditions as the player typed them (bbreroll/map_view.py)
         self.map_vars:               dict[str, ctk.StringVar] = {}
+        # the Mod Options of Legends 19 and 20 as texts (bbreroll/mod_options.py): those that change the brothers and the
+        # Map Options. The window shows, checks and sends only those of the installed Legends (_show_options).
+        self.recruit_vars:           dict[str, ctk.StringVar] = {}
         self.map_option_vars:        dict[str, ctk.StringVar] = {}
+        self._option_boxes:          dict = {}          # Mod Option -> its label and field
+        self._options_read:          dict = {}          # "recruit_options" / "map_options" -> the texts last read from the
+        self._options_note: str | None = None           # saved Mod Options of the game; the Map view's line about them
+        self._recruit_saved: dict | None = None         # the saved recruit options as this session read them (texts)
+        self._recruit_line = ""                         # the line about them in the origin info
         self._map_widgets:           list = []          # the fields; they close with the view
         self._map_off = False                           # a fatal map event turned map conditions off (until a Map
         self._map_fatal_notice = None                   # Option, the setup or the game folder changes); its notice
@@ -681,11 +676,9 @@ class App(ctk.CTk):
         self._near: dict | None = None           # the closest seed's card while no seed matches (search event "near")
         self._near_dismissed = None              # the distance of a near card the player removed in this search
         self._report_info: dict = {"version": None, "build_name": None,
-                                   "battle_sisters": None, "origin": None,
+                                   "recruit_options": {}, "origin": None,
                                    "map_options": {}}
         self._selftest = None
-        self._options_note: str | None = None      # the saved-options line of the Map view note (map_view texts)
-        self._options_read: dict | None = None     # the Map Options last read from the saved Mod Options (texts)
         # What each origin can roll, per game setup (profile -> catalog, None = could not be made).
         # Worked out from the game's scripts once per installed game, in the background.
         self._catalogs: dict = {}
@@ -694,6 +687,7 @@ class App(ctk.CTk):
         # that broke the build and the "Cannot read..." line stayed for the whole session).
         self._catalog_failed: dict = {}
         self._catalog_job = None          # profile being loaded / built
+        self._catalog_of_old_folder = False     # the game folder changed since that job started
         self._catalog_progress = ""
         self._catalog_stop = threading.Event()
 
@@ -701,7 +695,7 @@ class App(ctk.CTk):
         self._build_ui()
         self._load_settings()
         self._on_setup_change()        # origin list, brother count, stars grid for the saved setup/origin
-        self._startup_saved_options()  # the Map Options from the saved Mod Options (Legends only)
+        self._startup_saved_options()  # the fields of the Mod Options from the saved Mod Options of the game
         self._restore_criteria()
         self._ready_status()
         self._warn_old_mod()
@@ -763,16 +757,16 @@ class App(ctk.CTk):
         line_b = ctk.CTkFrame(settings, fg_color="transparent")
         line_b.pack(fill="x", padx=14, pady=(0, 12))
         self.setup_menu = _field(line_a, "Game setup", lambda p: _menu(
-            p, list(O.SETUPS) or ["(no game)"], self.setup_var, 150, command=self._on_setup_change))
+            p, list(O.SETUPS) or ["(no game)"], self.setup_var, 110, command=self._on_setup_change))
         self.origin_menu = _field(line_a, "Origin", lambda p: _menu(
-            p, O.names_for(self.setup_var.get()), self.origin_var, 230, command=self._on_origin_change))
+            p, O.names_for(self.setup_var.get()), self.origin_var, 200, command=self._on_origin_change))
         bros = _field(line_a, "Brothers", lambda p: _entry(p, self.bro_count_var, 60))
         _attach_tooltip(bros, "The number of brothers that the origin starts with. "
                               "BB Reroll sets it when you select an origin.")
         self.bro_count_var.trace_add("write", lambda *_: self._schedule_grid_rebuild())
-        self.sisters_menu = _field(line_a, "Battle sisters", lambda p: _menu(
-            p, list(O.BATTLE_SISTERS), self.sisters_var, 170),
-            tooltip="Legends only. Use the same setting as in the Mod Options of the game. It changes the brothers.")
+        for option in legends_options.RECRUIT_OPTIONS:
+            self._option_field(line_a, option, self.recruit_vars, lambda *_: self._add_origin_notes(self.origin_var.get()),
+                               "Use the same setting as in the Mod Options of the game. It changes the brothers.")
         seeds = _field(line_b, SEEDS_TO_TEST, lambda p: _entry(p, self.max_iters_var, 110))
         _attach_tooltip(seeds, "The search stops after it tests this number of seeds.")
         matches = _field(line_b, MATCHES_TO_FIND, lambda p: _entry(p, self.count_var, 70))
@@ -1192,7 +1186,9 @@ class App(ctk.CTk):
 
     def _grid_help_text(self, mode: str) -> str:
         """The help under the grid. The Map view's help depends on the setup: Legends' names the Map Options."""
-        return map_view.help_text(self._setup_kind()) if mode == "Map" else self._GRID_HELP[mode]
+        if mode != "Map":
+            return self._GRID_HELP[mode]
+        return map_view.help_text(self._setup_kind(), O.legends_version(self.setup_var.get()))
 
     def _on_grid_mode(self, mode=None):
         mode = self.grid_mode_var.get()
@@ -1398,20 +1394,20 @@ class App(ctk.CTk):
                                      font=(FONT, 11), text_color=PALETTE["star"], wraplength=880)
         self.map_note.grid(row=0, column=0, sticky="w", padx=4, pady=(0, 4))
         self.map_note.grid_remove()
-        conditions, options = map_view.default_conditions(), map_view.default_options()
+        conditions = map_view.default_conditions()
 
         def line(row):
             box = ctk.CTkFrame(frame, fg_color="transparent")
             box.grid(row=row, column=0, sticky="w", padx=(4, 0), pady=2)
             return box
 
-        def entry(box, label, variables, key, default, tooltip=None):
-            var = variables[key] = ctk.StringVar(value=default)
+        def entry(box, label, key, tooltip):
+            var = self.map_vars[key] = ctk.StringVar(value=conditions[key])
             self._map_widgets.append(_field(box, label, lambda p: _entry(p, var, 70), tooltip=tooltip))
 
         top, towns = line(1), line(2)
         for key, label in map_view.CONDITION_LABELS.items():
-            entry(top, label, self.map_vars, key, conditions[key], map_view.CONDITION_TIPS[key])
+            entry(top, label, key, map_view.CONDITION_TIPS[key])
         # not a condition: what the map windows and the map pictures of the results show (never disabled)
         routes_box = ctk.CTkFrame(top, fg_color="transparent")
         routes_box.pack(side="left", padx=(0, 18))
@@ -1425,7 +1421,7 @@ class App(ctk.CTk):
         routes_check.pack(anchor="w", pady=(4, 0))
         _attach_tooltip(routes_check, map_view.TRADE_ROUTES_TIP)
         for key, label in map_view.TOWN_LABELS.items():
-            entry(towns, label, self.map_vars, key, conditions[key], map_view.town_tip(label))
+            entry(towns, label, key, map_view.town_tip(label))
         bar = ctk.CTkFrame(frame, fg_color="transparent")       # the title of the Map Options and their read button
         bar.grid(row=3, column=0, sticky="w", padx=4, pady=(6, 0))
         _hint(bar, map_view.OPTIONS_TITLE, wrap=640).grid(row=0, column=0, sticky="w")
@@ -1434,22 +1430,49 @@ class App(ctk.CTk):
         self._map_widgets.append(read)
         box = line(4)
         self._map_options_parts = (bar, box)       # Legends only: _apply_map_state shows or hides both
-        for key, label in map_view.OPTION_LABELS.items():
-            if key in map_view.YES_NO_OPTIONS:
-                var = self.map_option_vars[key] = ctk.StringVar(value=options[key])
-                # no tooltip: they got stuck on dropdowns
-                self._map_widgets.append(_field(box, label, lambda p: _menu(p, [map_view.YES, map_view.NO], var, 80)))
-            else:
-                low, high = map_view.OPTION_RANGES[key]
-                entry(box, f"{label} ({low}-{high})", self.map_option_vars, key, options[key])
-            # a changed Map Option turns map conditions on again after a map fatal
-            self.map_option_vars[key].trace_add("write", self._lift_map_lockout)
+        for option in legends_options.MAP_OPTIONS:      # a changed one turns map conditions on again after a map fatal
+            self._map_widgets.append(self._option_field(box, option, self.map_option_vars, self._lift_map_lockout))
         self.pypy_var = ctk.BooleanVar(value=True)
         self.pypy_switch = ctk.CTkSwitch(frame, text=pypy_addon.SWITCH_TEXT, variable=self.pypy_var, font=(FONT, 12),
                                          text_color=PALETTE["text"], progress_color=PALETTE["accent"])
         self.pypy_switch.grid(row=5, column=0, sticky="w", padx=4, pady=(6, 0))
         _attach_tooltip(self.pypy_switch, pypy_addon.SWITCH_TIP)
         self._find_pypy(APP_DIR)
+
+    # ── the Mod Options of Legends (the logic is in bbreroll/mod_options.py) ──
+    def _option_field(self, line, option, variables, changed, tooltip=None):
+        """The field of one Mod Option: an entry, or a menu when it has few values. _show_options shows it when the
+        installed Legends has the option."""
+        var = variables[option.key] = ctk.StringVar(value=mod_options.text(option.default))
+        texts = mod_options.menu_texts(option)
+        width = 70 if texts is None else max(80, 36 + 6 * max(map(len, texts)))
+        widget = _field(line, mod_options.field_label(option), lambda p: _entry(p, var, width) if texts is None else
+                        _menu(p, texts, var, width), tooltip=tooltip)
+        self._option_boxes[option.key] = widget.master
+        var.trace_add("write", changed)
+        return widget
+
+    def _show_options(self):
+        """Only the Mod Options that the installed Legends has, in their order; the base game has none."""
+        setup = self.setup_var.get()
+        shown = {option.key for option in O.recruit_options(setup) + O.map_options(setup)}
+        for box in self._option_boxes.values():
+            box.pack_forget()
+        for key, box in self._option_boxes.items():
+            if key in shown:
+                box.pack(side="left", padx=(0, 18))
+
+    @staticmethod
+    def _texts(variables):
+        return {key: var.get() for key, var in variables.items()}
+
+    def _recruit_values(self):
+        """(values, errors) of the Mod Options that change the brothers: mod_options.values."""
+        return mod_options.values(self._texts(self.recruit_vars), O.recruit_options(self.setup_var.get()))
+
+    def _map_option_values(self):
+        """(values, errors) of the Map Options."""
+        return mod_options.values(self._texts(self.map_option_vars), O.map_options(self.setup_var.get()))
 
     def _find_pypy(self, exe_dir):
         """The optional PyPy download next to the exe: the switch shows only when it can be used, and a folder that cannot
@@ -1538,16 +1561,16 @@ class App(ctk.CTk):
 
     def _map_verified(self) -> bool:
         """Were maps of this game, Legends version and mod set checked against the real game? The versions and
-        the mods the workers reported win over what the mod file names say. The base game loads no mod zip: its
+        the mods the workers reported win over those of the installed files. The base game loads no mod zip: its
         maps are those of a game without mods, so the mods on disk and the Legends versions do not count there."""
         found = O.FOUND or {}
         dlc = self._dlc_complete()
         game = self._map_versions[0] or found.get("game_version")
         if self._setup_kind() == "Vanilla":
             return map_view.verified(game, None, [], dlc)
-        legends = self._map_versions[1] or map_view.legends_version_from_files(found.get("mods"))
+        legends = self._map_versions[1] or found.get("legends_version")
         mods = found.get("mods") if self._map_mods is None else self._map_mods
-        return map_view.verified(game, legends, mods, dlc)
+        return legends is not None and map_view.verified(game, legends, mods, dlc)      # (None stands for the base game there)
 
     def _apply_map_state(self):
         """Open or close the fields and show the line that says why (setup, DLCs, turned off, version). The Map
@@ -1572,77 +1595,98 @@ class App(ctk.CTk):
         if self._pypy_reason:
             lines.append(self._pypy_reason)
         if self.grid_mode_var.get() == "Map":      # the Map view's help names the setup (grid_help exists by now)
-            self.grid_help.configure(text=map_view.help_text(kind))
+            self.grid_help.configure(text=self._grid_help_text("Map"))
         self.map_note_var.set("\n".join(lines))
         self.map_note.grid() if lines else self.map_note.grid_remove()
 
     def _map_setup(self):
-        """(map conditions or None, Map Options or None, errors) from the fields; nothing while the view is closed."""
+        """(map conditions or None, the values of the Map Options or None, errors) from the fields; nothing while the view
+        is closed."""
         if not self._map_usable():
             return None, None, []
-        return map_view.build({k: v.get() for k, v in self.map_vars.items()},
-                              {k: v.get() for k, v in self.map_option_vars.items()},
-                              vanilla=self._setup_kind() == "Vanilla")
+        return map_view.build(self._texts(self.map_vars), self._texts(self.map_option_vars),
+                              O.map_options(self.setup_var.get()))
 
-    def _set_map_fields(self, map_criteria, options):
-        """Fill the fields from map conditions and numeric Map Options (the self-test's spec); None: the defaults."""
-        conditions, texts = map_view.fields_from_spec(map_criteria, options)
-        for key, var in self.map_vars.items():
-            var.set(conditions[key])
-        for key, var in self.map_option_vars.items():
-            var.set(texts[key])
+    def _fill(self, variables, texts):
+        for key, text in texts.items():
+            variables[key].set(text)
+
+    def _set_spec_options(self, spec):
+        """The map conditions and the Mod Options of a self-test's spec ("map", "map_options", "recruit_options": numbers
+        and texts). What it leaves out has its default, never the player's saved value."""
+        self._fill(self.map_vars, map_view.conditions_from_spec(spec.get("map")))
+        for name, variables, options in self._option_groups():
+            self._fill(variables, mod_options.saved_texts(spec.get(name) or {}, options))
+
+    def _option_groups(self):
+        """[(the name in the settings file, the fields, their Mod Options)]: those of Legends 19 and 20, also the ones that
+        the installed Legends does not have. The settings file keeps all, so a player can change the version."""
+        return [("recruit_options", self.recruit_vars, legends_options.RECRUIT_OPTIONS),
+                ("map_options", self.map_option_vars, legends_options.MAP_OPTIONS)]
 
     def _restore_map_values(self, data):
-        """The Map view's values from a settings file; a file from before the Map view gives the defaults."""
-        conditions, options = map_view.from_settings(data)
-        for key, var in self.map_vars.items():
-            var.set(conditions[key])
-        for key, var in self.map_option_vars.items():
-            var.set(options[key])
-        read = data.get("map_options_read") if isinstance(data, dict) else None
-        self._options_read = read if isinstance(read, dict) and all(isinstance(v, str) for v in read.values()) else None
+        """The map conditions and the Mod Options from a settings file; what it does not have has its default."""
+        self._fill(self.map_vars, map_view.from_settings(data))
+        self._options_read = {}
+        for name, variables, options in self._option_groups():
+            self._fill(variables, mod_options.from_settings(data, name, options))
+            read = data.get(name + "_read")
+            if isinstance(read, dict) and all(isinstance(text, str) for text in read.values()):
+                self._options_read[name] = read
 
-    def _fill_options(self, texts: dict):
-        """The seven Map Options from the texts of the saved Mod Options; they are remembered for the settings file
-        ("map_options_read") and the note about the file goes."""
-        self._options_note = None
-        for key, var in self.map_option_vars.items():
-            var.set(texts[key])
-        self._options_read = texts
+    def _saved_options(self):
+        """Read the saved Mod Options of the game, for the Legends in the game folder: also while another setup is selected
+        (the fields are then right when the player selects Legends). Returns [(the name in the settings file, the fields,
+        the Mod Options, their saved texts or None)]."""
+        setup = self.setup_var.get() if self._legends() else O.LEGENDS
+        read = msu_settings.read_options(legends_options.RECRUIT_OPTIONS + legends_options.MAP_OPTIONS)
+        self._recruit_saved = mod_options.saved_texts(read, legends_options.RECRUIT_OPTIONS)
+        return [(name, variables, options, mod_options.saved_texts(read, options)) for name, variables, options in
+                (("recruit_options", self.recruit_vars, O.recruit_options(setup)),
+                 ("map_options", self.map_option_vars, O.map_options(setup)))]
 
-    def _read_saved_options(self, show_note: bool = True) -> bool:
-        """The button: the Map Options from the saved Mod Options. False when nothing could be read: the fields stay
-        as they are and, with show_note, the Map view says so."""
-        texts = map_view.saved_option_texts(msu_settings.read_map_options())
-        if texts is None:
-            if show_note:
-                self._options_note = map_view.NO_SAVED_OPTIONS
-                self._apply_map_state()
-            return False
-        self._fill_options(texts)
+    def _remember_read(self, name, texts):
+        """Keep what was read for the settings file: the next start then sees which fields the player changed. What was
+        read for the other generation of Legends stays."""
+        self._options_read[name] = {**self._options_read.get(name, {}), **texts}
+
+    def _read_saved_options(self) -> bool:
+        """The button: the fields of the Mod Options from the saved Mod Options of the game. False when nothing could be
+        read: the fields stay as they are and the Map view says so."""
+        groups = self._saved_options()
+        found = all(saved is not None for _name, _variables, _options, saved in groups)
+        self._options_note = None if found else map_view.NO_SAVED_OPTIONS
+        if found:
+            for name, variables, _options, saved in groups:
+                self._fill(variables, saved)
+                self._remember_read(name, saved)
+        self._add_origin_notes(self.origin_var.get())
         self._apply_map_state()
-        return True
+        return found
 
     def _startup_saved_options(self):
-        """Start-up on any setup: the Map Options come from the saved Mod Options unless the player typed other values
-        since the program last read them (map_view.fill_at_startup); otherwise the Map view says when they differ. A
-        self-test never reads the file (its spec sets the Map Options). On other setups the fields are hidden, the read
-        keeps them current for a later switch to Legends. Switching the setup later does not read."""
+        """Start-up on any setup, and another game folder (its Legends can have other options): the Mod Options come from
+        the saved ones of the game unless the player chose other values since the program last read them
+        (mod_options.may_fill). When they then differ, the Map view says it for the Map Options, the origin info for the
+        others. A self-test never reads the file (its spec sets the fields). Switching the setup later does not read."""
         if os.environ.get("BB_REROLL_SELFTEST"):
             return
+        self._recruit_saved = None
         try:        # a failed read must not stop the start: the exe has no console, nobody would see the error
-            saved = map_view.saved_option_texts(msu_settings.read_map_options())
+            groups = self._saved_options()
         except Exception:
-            saved = None
-        current = {key: var.get() for key, var in self.map_option_vars.items()}
-        if map_view.fill_at_startup(self._saved, current, saved):
-            self._fill_options(saved)
-        elif saved is None:
-            self._options_note = map_view.NO_SAVED_OPTIONS
-        elif saved != current:
-            self._options_note = map_view.OPTIONS_DIFFER
-        else:                       # the fields hold the saved values: the next start sees them as untouched
-            self._options_read = saved
+            groups = []
+        self._options_note = None if groups else map_view.NO_SAVED_OPTIONS
+        for name, variables, options, saved in groups:
+            current = {option.key: variables[option.key].get() for option in options}
+            if mod_options.may_fill(self._options_read.get(name), current, saved, options):
+                self._fill(variables, saved)
+                self._remember_read(name, saved)
+            elif saved == current:  # the fields hold the saved values: the next start sees them as untouched
+                self._remember_read(name, saved)
+            elif name == "map_options":
+                self._options_note = map_view.NO_SAVED_OPTIONS if saved is None else map_view.OPTIONS_DIFFER
+        self._add_origin_notes(self.origin_var.get())
         self._apply_map_state()
 
     # ── game setup / origin ──
@@ -1654,7 +1698,7 @@ class App(ctk.CTk):
         self.origin_menu.configure(values=names)
         if self.origin_var.get() not in names:
             self.origin_var.set(names[0])
-        self.sisters_menu.configure(state="normal" if self._legends() else "disabled")
+        self._show_options()
         self._lift_map_lockout()        # (also the game folder: it ends here)
         self._apply_map_state()
         self._on_origin_change(self.origin_var.get(), retry_catalog=False)
@@ -1701,15 +1745,20 @@ class App(ctk.CTk):
 
     def _add_origin_notes(self, origin):
         """The origin info gets the line about the map when the origin is Deserters (its brothers are made on the map),
-        and a setup that does not offer Deserters says why. Called after every change of that text; it takes its own
-        lines out first."""
+        a setup that does not offer Deserters says why, and a line names the Mod Options that are not as in the game (with
+        them the game gives other brothers). Called after every change of that text and of these Mod Options; it takes
+        its own lines out first."""
         setup = self.setup_var.get()
-        mine = ({map_view.DESERTERS_INFO, map_view.DESERTERS_INFO_BASE}
+        mine = ({map_view.DESERTERS_INFO, map_view.DESERTERS_INFO_BASE, self._recruit_line}
                 | {f"The {name} origin is not in the list. {why}" for name, why in O.NOT_SEARCHABLE.items()})
         lines = [line for line in self.origin_info_var.get().split("\n") if line not in mine]
         lines += [f"The {name} origin is not in the list. {why}" for name, why in O.not_offered(setup).items()]
         if O.is_deserters(origin):
             lines.append(map_view.deserters_info(self._setup_kind()))
+        self._recruit_line = mod_options.differ_line(self._texts(self.recruit_vars), self._recruit_saved,
+                                                     O.recruit_options(setup))
+        if self._recruit_line:
+            lines.append(self._recruit_line)
         self.origin_info_var.set("\n".join(lines).strip())
 
     def _locked_for(self, origin, facts):
@@ -1718,8 +1767,8 @@ class App(ctk.CTk):
         if facts is not None:
             return star_limits.locked_cells(facts)
         if self._legends():
-            return {(str(n), stat): value for n, fixed in enumerate(ORIGIN_HARDCODED_STARS.get(origin, []), 1)
-                    for stat, value in fixed.items()}
+            slots = origin_hardcoded_stars.slots(origin, O.legends_version(self.setup_var.get())) or []
+            return {(str(n), stat): value for n, fixed in enumerate(slots, 1) for stat, value in (fixed or {}).items()}
         return {}
 
     # ── what each origin can roll (bbseed/catalog.py) ──
@@ -1807,6 +1856,10 @@ class App(ctk.CTk):
     def _ev_catalog_done(self, payload):
         profile, found, failed = (tuple(payload) + (False,))[:3]
         self._catalog_job = None
+        if self._catalog_of_old_folder:
+            self._catalog_of_old_folder = False
+            self._ensure_catalog()
+            return
         if failed:
             self._catalog_failed[profile] = self._catalog_signature(profile)
         else:
@@ -1847,7 +1900,8 @@ class App(ctk.CTk):
 
     def _refresh_origin_info(self):
         try:
-            self.origin_info_var.set(summarize_origin(self.origin_var.get()))
+            self.origin_info_var.set(origin_hardcoded_stars.summarize(self.origin_var.get(),
+                                                                      O.legends_version(self.setup_var.get())))
         except Exception:
             self.origin_info_var.set("")
 
@@ -1891,7 +1945,9 @@ class App(ctk.CTk):
             return
         self._game_folder = chosen
         os.environ["BBSEED_GAME_DATA"] = chosen
-        self._catalog_failed.clear()            # another game folder: a failed catalog build is tried again
+        self._catalogs.clear()                  # another game folder: its origins can roll other things
+        self._catalog_of_old_folder = self._catalog_job is not None
+        self._catalog_failed.clear()            # and a failed catalog build is tried again
         O.refresh()
         self._map_versions = (None, None)       # another game: the versions of the last search do not count
         self._map_mods = None
@@ -1900,6 +1956,7 @@ class App(ctk.CTk):
         if self.setup_var.get() not in O.SETUPS:
             self.setup_var.set(O.DEFAULT_SETUP)
         self._on_setup_change()
+        self._startup_saved_options()
         self._ready_status()
         self._warn_old_mod()
         self._save_settings()
@@ -2051,8 +2108,9 @@ class App(ctk.CTk):
         criteria = self._gather_criteria()
         numbers, errors = self._numbers()
         _map, map_options, map_errors = self._map_setup()
-        if errors or map_errors:
-            messagebox.showerror("Cannot search", "\n".join(errors + map_errors))
+        errors = errors + self._recruit_values()[1] + map_errors
+        if errors:
+            messagebox.showerror("Cannot search", "\n".join(errors))
             return
         if O.is_deserters(self.origin_var.get()) and self._deserters_problems():
             messagebox.showerror("Cannot search", "\n".join(self._deserters_problems()))
@@ -2072,8 +2130,8 @@ class App(ctk.CTk):
                      + star_limits.roll_problems(facts, criteria["tiers_by_slot"])
                      + background_limits.problems(facts, criteria["backgrounds_by_slot"], self._background_names()))
         if criteria.get("map"):
-            found += map_conditions.problems(criteria["map"], map_options,
-                                             vanilla=self._setup_kind() == "Vanilla")
+            found += map_conditions.problems(criteria["map"], map_options, vanilla=self._setup_kind() == "Vanilla",
+                                             legends=O.legends_version(self.setup_var.get()))
         if found:
             if not messagebox.askyesno(
                     "Impossible conditions",
@@ -2082,7 +2140,8 @@ class App(ctk.CTk):
                 return
         # Without the game's facts: hardcoded-stars unsatisfiability from the built-in table (the Gladiators-bear case).
         if facts is None and self._legends():
-            conflicts = origin_conflicts(self.origin_var.get(), criteria["stars_by_slot"])
+            conflicts = origin_hardcoded_stars.conflicts(self.origin_var.get(), criteria["stars_by_slot"],
+                                                         O.legends_version(self.setup_var.get()))
             if conflicts:
                 lines = "\n".join(
                     f"  • Brother {slot} needs {need} {stat.upper()} stars or more. The origin sets {have}."
@@ -2106,7 +2165,7 @@ class App(ctk.CTk):
         usable, why = map_view.view_state(kind, self._map_off, self._dlc_complete())
         if not usable:
             return [map_view.DESERTERS_NEEDS_MAPS + (why or "")]
-        return map_view.run_options({k: v.get() for k, v in self.map_option_vars.items()}, kind)[1]
+        return self._map_option_values()[1]
 
     def _on_check_seed(self):
         if self._searching or not self._have_game():
@@ -2116,11 +2175,11 @@ class App(ctk.CTk):
             messagebox.showerror("Check a seed", "Write the seed as in the game: 1 to 10 characters.")
             return
         numbers, _errors = self._numbers()
-        map_errors = self._map_setup()[2]
+        errors = self._recruit_values()[1] + self._map_setup()[2]
         if O.is_deserters(self.origin_var.get()):       # the brothers of Deserters need the map and the Map Options
-            map_errors = map_errors + self._deserters_problems()
-        if map_errors:          # a map condition makes the check build the map of the seed too
-            messagebox.showerror("Check a seed", "\n".join(map_errors))
+            errors = errors + self._deserters_problems()
+        if errors:              # a map condition makes the check build the map of the seed too
+            messagebox.showerror("Check a seed", "\n".join(errors))
             return
         self._launch(self._gather_criteria(), numbers, seeds=[seed])
 
@@ -2132,25 +2191,20 @@ class App(ctk.CTk):
         profile = O.SETUPS[setup][0]
         scenario = O.SCENARIO[origin]
         workers = 1 if seeds else numbers[WORKERS] or default_workers()
-        mod_settings = {"mod_legends:GenderEquality": self.sisters_var.get()} if self._legends() else None
+        options = self._recruit_values()[0] or {}       # (the base game has no Mod Options: {} for it, here and below)
         map_criteria = criteria.get("map")
         map_first = False
         deserters = O.is_deserters(origin)
         if map_criteria or deserters:
             # The Map Options change the map and nothing else, so only a run with a map condition sends them
             # (a search for brothers alone must stay as it was). The workers report the values they used.
-            # The base game has no Map Options: it gets none, and mod_settings stays None (no mod key at all).
             # Deserters is the exception: its brothers are made on the map, so it always sends the fields' values.
-            kind = self._setup_kind()
-            if deserters:
-                options = map_view.run_options({k: v.get() for k, v in self.map_option_vars.items()}, kind)[0] or {}
-            else:
-                options = self._map_setup()[1] or (map_view.default_option_values() if kind == "Legends" else {})
-            mod_settings = {**(mod_settings or {}), **map_view.mod_settings(options, kind)}
+            options = {**options, **(self._map_option_values()[0] or {})}
             try:        # no brother condition: the map is built for every seed (the estimate waits for maps)
                 map_first = not roster_conditions(normalize(criteria))
             except ValueError:
                 pass
+        mod_settings = mod_options.mod_settings(options)
         if deserters:       # every seed has its whole map, whatever the conditions are
             map_first = True
         self._run = {"setup": setup, "origin": origin, "checking": bool(seeds), "map": map_criteria,
@@ -2231,7 +2285,7 @@ class App(ctk.CTk):
         self._report_info = {
             "version": legends or f"Vanilla {info.get('game_version')}",
             "build_name": info.get("legends_build") if legends else None,
-            "battle_sisters": info.get("battle_sisters") if legends else "n/a (no Legends)",
+            "recruit_options": dict(info.get("recruit_options") or {}),
             "origin": self._run["origin"],
             # the Map Options the workers used: they are part of the post only for a run with map conditions or
             # for Deserters (other rosters do not depend on them; a post for a roster alone says "any")
@@ -3019,7 +3073,7 @@ class App(ctk.CTk):
     def _read_settings() -> dict:
         try:
             data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
+            return old_settings.current(data) if isinstance(data, dict) else {}
         except Exception:
             return {}
 
@@ -3042,14 +3096,14 @@ class App(ctk.CTk):
         except Exception: pass
         if data.get("setup") in O.SETUPS:
             self.setup_var.set(data["setup"])
+        if isinstance(data.get("last_origin"), str):        # as the installed Legends names it
+            data["last_origin"] = O.current_name(data["last_origin"], self.setup_var.get())
         if data.get("last_origin") in O.names_for(self.setup_var.get()):
             self.origin_var.set(data["last_origin"])
         for key, var in (("workers", self.workers_var), ("count", self.count_var), ("max_seeds", self.max_iters_var),
                          ("near_seeds", self.near_seeds_var), ("near_maps", self.near_maps_var)):
             if isinstance(data.get(key), int) and data[key] >= 1:
                 var.set(str(data[key]))
-        if data.get("battle_sisters") in O.BATTLE_SISTERS:
-            self.sisters_var.set(data["battle_sisters"])
         if isinstance(data.get("update_check"), bool):
             self.update_check_var.set(data["update_check"])
         self.trade_routes_var.set(map_view.trade_routes_setting(data))
@@ -3093,14 +3147,13 @@ class App(ctk.CTk):
                 "update_checked_at": self._update_checked_at,
                 "update_latest":     self._update_latest,
                 "update_dismissed":  self._update_dismissed,
-                "battle_sisters":    self.sisters_var.get(),
                 "display_overrides": overrides,
                 "known_banned":      list(self.banned_known),
                 "known_required":    list(self.required_known),
                 "criteria":          criteria,
-                **map_view.to_settings({k: v.get() for k, v in self.map_vars.items()},
-                                       {k: v.get() for k, v in self.map_option_vars.items()},
-                                       read=self._options_read),
+                "map":               self._texts(self.map_vars),
+                **{name: self._texts(variables) for name, variables, _options in self._option_groups()},
+                **{name + "_read": texts for name, texts in self._options_read.items()},
             }, indent=2), encoding="utf-8")
         except Exception:
             pass
@@ -3152,14 +3205,12 @@ class App(ctk.CTk):
                 self.grid_mode_var.set(spec["grid"])
                 self._on_grid_mode()
             self.max_iters_var.set(str(spec.get("max_seeds", 2000)))
-            self.sisters_var.set(spec.get("battle_sisters", O.BATTLE_SISTERS[1]))
             self.count_var.set(str(spec.get("count", 2)))
             self.workers_var.set(str(spec.get("workers", 4)))
             self.near_seeds_var.set(str(spec.get("near_seeds", NEAR_SEEDS)))
             self.near_maps_var.set(str(spec.get("near_maps", NEAR_MAPS)))
             self.share_desc_var.set(spec.get("description", ""))
-            # the Map view: the spec's conditions and Map Options, else the defaults (never the player's saved ones)
-            self._set_map_fields(spec.get("map"), spec.get("map_options"))
+            self._set_spec_options(spec)
             self._apply_map_state()
             self.trade_routes_var.set(bool(spec.get("trade_routes", False)))
             if spec.get("search") is False:     # a picture of the window only: no search
@@ -3189,6 +3240,7 @@ class App(ctk.CTk):
             "backgrounds": {slot: len(ids) for slot, ids in self._background_ids.items()},
             "criteria": self._gather_criteria(),
             "map_note": self.map_note_var.get(),
+            "recruit_options": self._report_info["recruit_options"],
             "searched_in_pypy": bool(self._run.get("pypy")),
             "matches": [{"seed": m["seed"], "origin": m["origin"], "stable": m["stable"], "failure": m["failure"],
                          "checked": m["checked"], "lines": roster_lines(m["roster"]),

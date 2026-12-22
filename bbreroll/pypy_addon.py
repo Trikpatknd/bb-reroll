@@ -28,7 +28,7 @@ SWITCH_TIP = ("PyPy builds maps about 2.7 times as fast. It uses %s of memory fo
 OTHER_VERSION = "The %s folder is for BB Reroll %s, and this is %s. BB Reroll does not use it. Download the file for this version."
 DAMAGED = "The %s folder is damaged: %s is missing. BB Reroll does not use it. Download the file again."
 NO_START = "PyPy did not start: %s. The search runs without PyPy."
-_NEEDED = (("pypy", "pypy3.exe"), ("pypy", "libpypy3.11-c.dll"), ("bbseed", "search.py"), ("bbseed", "lab.py"),
+_NEEDED = (("pypy", "pypy3.exe"), ("pypy", "libpypy3.12-c.dll"), ("bbseed", "search.py"), ("bbseed", "lab.py"),
            ("bbseed", "native_surface.json"))
 
 
@@ -51,15 +51,15 @@ def find(exe_dir, version):
     folder = Path(exe_dir) / FOLDER
     if not folder.is_dir():
         return None, ""
-    for parts in _NEEDED:
-        if not folder.joinpath(*parts).is_file():
-            return None, DAMAGED % (FOLDER, "\\".join(parts))
-    try:
+    try:                        # the version first: the PyPy of another version can have other file names
         found = (folder / "VERSION").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
         return None, DAMAGED % (FOLDER, "VERSION")
     if found != version:
         return None, OTHER_VERSION % (FOLDER, found or "(unknown)", version)
+    for parts in _NEEDED:
+        if not folder.joinpath(*parts).is_file():
+            return None, DAMAGED % (FOLDER, "\\".join(parts))
     return Addon(folder), ""
 
 

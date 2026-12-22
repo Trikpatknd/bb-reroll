@@ -333,8 +333,8 @@ ROUTE_UNDERLAY = "#ffffff"  # under a ship leg's dashes, so they show on the sea
 ROUTE_DASH = (9, 5)         # a ship leg's dash and gap, pixels at scale 1
 ROUTE_TAG_OUTLINE = "#111111"
 ROUTE_TAG_SPACE = (90, 18)  # pixels at scale 1 a tag keeps from the tags before it (about its width and height)
-ROUTE_NOTE = ("Crowns per day before wages, at the start: your starting company's prices, neutral relations, no town "
-              "events. Shops restock every 3 days. The days are approximate. For the first campaign after you start the game.")
+ROUTE_NOTE = ("Crowns per day before wages, at the start: your starting company's prices and relations, no town events. "
+              "Shops restock every 3 days. The days are approximate. For the first campaign after you start the game.")
 NO_ROUTES = "No profitable trade loop on this map."
 ROUTES_UNVERIFIED = "Trade routes need a checked game setup."
 NO_TRADE_DATA = "This map has no trade data. Check the seed again to see its trade routes."

@@ -69,6 +69,24 @@ def test_this_install_has_all_dlc():
     assert FOUND["dlc_complete"] is True
 
 
+@pytest.mark.dirty
+@game_only
+def test_a_script_error_in_a_new_world_names_the_seed_and_leaves_the_lab_usable(vanilla, monkeypatch):
+    from bbseed.lab import LabError
+    from bbseed.sq.runtime import SqError
+
+    def broken():
+        raise SqError("the index 'getStash' does not exist")
+    monkeypatch.setattr(vanilla.world, "build_state", broken)
+    with pytest.raises(LabError, match="seed '1', origin 'early_access_scenario': the index 'getStash' does not exist"):
+        _in_lab(vanilla, lambda lab: lab.roster("1", "early_access_scenario"))
+    with pytest.raises(LabError, match="seed '1', Deserters with n=3: the index 'getStash' does not exist"):
+        _in_lab(vanilla, lambda lab: lab.deserters_start("1", 3))
+    monkeypatch.undo()
+    used = _in_lab(vanilla, lambda lab: lab.roster("1", "early_access_scenario", fresh=False))
+    assert used == _in_lab(vanilla, lambda lab: lab.roster("1", "early_access_scenario")), "no half-built world was used"
+
+
 # ---------------------------------------------------------------- perk trees
 @pytest.mark.core
 @legends_only

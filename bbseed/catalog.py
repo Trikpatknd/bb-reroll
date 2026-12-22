@@ -20,7 +20,8 @@ from pathlib import Path
 
 from . import gamedata, profiles
 
-CATALOG_VERSION = 7
+CATALOG_VERSION = 8
+WORKER_DIED = "A catalog process ended without a result (exit code %s)."
 
 # not surveyed: the tutorial and the random-origin picker are not origins of their own. Deserters is surveyed with
 # the start loop lengths of talents.DESERTERS_LOOPS (its recruits depend on the map through that length)
@@ -58,20 +59,20 @@ def _worker(index, profile, mod_settings, tasks, out):
     def run():
         try:
             lab = Lab(profile, mod_settings)
+            if index == 0:
+                from .traits import tooltips
+                try:
+                    traits = tooltips(lab)
+                except Exception as e:          # the rest of the catalog is still worth having
+                    traits = {"_error": "%s: %s" % (type(e).__name__, e)}
+                out.put(("origins", index, {"origins": [list(o) for o in lab.origins()], "info": lab.info(),
+                                            "traits": traits}))
+            out.put(("ready", index, None))
+            lab.watch_rolls()               # which stats each slot's base roll can move
+            watch = TalentWatch(lab)
         except Exception as e:
             out.put(("fatal", index, "%s: %s" % (type(e).__name__, e)))
             return
-        if index == 0:
-            from .traits import tooltips
-            try:
-                traits = tooltips(lab)
-            except Exception as e:          # the rest of the catalog is still worth having
-                traits = {"_error": "%s: %s" % (type(e).__name__, e)}
-            out.put(("origins", index, {"origins": [list(o) for o in lab.origins()], "info": lab.info(),
-                                        "traits": traits}))
-        out.put(("ready", index, None))
-        lab.watch_rolls()               # which stats each slot's base roll can move
-        watch = TalentWatch(lab)
         while True:
             script = tasks.get()
             if script is None:
@@ -79,8 +80,9 @@ def _worker(index, profile, mod_settings, tasks, out):
             t = time.time()
             try:
                 result = survey(watch, script)
-            except LabError as e:
-                result = {"error": str(e)[:500]}
+            except Exception as e:          # it stays with this origin: the others are still worth having
+                result = {"error": (str(e) if isinstance(e, LabError) else "%s: %s" % (type(e).__name__, e))[:500]}
+                lab.start_over()
             result["seconds"] = round(time.time() - t, 1)
             out.put(("talents", index, (script, result)))
         out.put(("done", index, None))
@@ -92,7 +94,7 @@ def build(profile=None, mod_settings=None, workers=None, on_event=None, should_s
     """Work the catalog out and save it; returns it (None if stopped or the game could not be
     loaded). on_event(kind, payload): "preparing" (archive, done, total — the first use of a game
     version), "ready" (workers ready, workers), "origin" (origins done, origins total, script),
-    "fatal" (text)."""
+    "fatal" (text). An origin with an error has {"error": text} for its facts."""
     emit = on_event or (lambda kind, payload: None)
     workers = workers or max(1, min(8, (os.cpu_count() or 2) // 2))
     try:
@@ -110,14 +112,22 @@ def build(profile=None, mod_settings=None, workers=None, on_event=None, should_s
     catalog = {"version": CATALOG_VERSION, "profile": profile or profiles.DEFAULT, "mod_settings": mod_settings or {},
                "built": time.strftime("%Y-%m-%d %H:%M:%S"), "origins": None, "info": None, "traits": {},
                "talents": {}}
-    pending, ready, running = None, 0, workers
+    pending, ready = None, 0
+    finished, gone = set(), set()       # the workers that sent their last event; those found dead without it
     try:
-        while running and (pending is None or pending):
+        while len(finished) < workers and (pending is None or pending):
             if should_stop is not None and should_stop():
                 return None
             try:
                 kind, index, payload = out.get(timeout=0.25)
             except queue.Empty:
+                # A worker can die without a word (a crash of the interpreter, no memory left): its origin never comes.
+                # Dead at two looks in a row, with no event between them: nothing of it is still in the queue.
+                dead = {i for i, p in enumerate(procs) if i not in finished and not p.is_alive()}
+                if dead & gone:
+                    emit("fatal", WORKER_DIED % getattr(procs[min(dead & gone)], "exitcode", None))
+                    return None
+                gone = dead
                 continue
             if kind == "origins":
                 catalog["origins"] = payload["origins"]
@@ -142,7 +152,7 @@ def build(profile=None, mod_settings=None, workers=None, on_event=None, should_s
                 emit("fatal", payload)
                 return None
             elif kind == "done":
-                running -= 1
+                finished.add(index)
     finally:
         for p in procs:
             if p.is_alive():

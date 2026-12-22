@@ -24,7 +24,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import gamedata, mapgen, profiles
+from . import gamedata, legends_ids, legends_options, mapgen, profiles
 from .engine import Engine
 from .sq import runtime as R
 from .sq.runtime import NativeFn, SqError, SqTable, call, tostring
@@ -42,6 +42,30 @@ local settings = {
     Seed = vargv[0], StartingScenario = vargv[1]
 };
 ::World.State.m.CampaignSettings = settings;
+"""
+# Sets a Mod Option to a value that its page in the game offers. MSU itself takes any text and any number, and then the
+# game does something else without a word. vargv: the id of the mod, the id of the setting, the value.
+_SET_OPTION = """
+local setting = ::getModSetting(vargv[0], vargv[1]), value = vargv[2], offered = null;
+if ("Array" in setting)
+{
+    if (setting.Array.find(value) == null)
+    {
+        offered = "";
+        foreach (one in setting.Array) offered += (offered == "" ? "" : ", ") + one;
+    }
+}
+else if ("Min" in setting)
+{
+    if ((typeof value != "integer" && typeof value != "float") || value < setting.Min || value > setting.Max)
+        offered = setting.Min + " to " + setting.Max;
+}
+else if (typeof setting.getValue() == "bool" && typeof value != "bool")
+{
+    offered = "true, false";
+}
+if (offered != null) throw "its values are: " + offered;
+setting.set(value);
 """
 # Legends' black-market counter before a map run (Lab.world_map's blackmarket); a game without it is left alone
 _BLACKMARKET = """
@@ -143,11 +167,6 @@ return out;
 class _RosterStopped(Exception):
     """stop_after said the seed is decided: leaves the campaign start from inside the scripts (Lab.roster catches it)."""
 
-# The Map Options of Legends' MSU page "Map Options" that change the generated map (mod_legends/register/modsettings.nut;
-# the page's DebugMap only reveals the map), by their setting ids, in the order of the seed post.
-# bbreroll/seed_report.py lists the same keys with their labels: a test keeps both lists equal (bbseed never
-# imports bbreroll).
-MAP_OPTION_KEYS = ("LandRatio", "Water", "Snowline", "Settlements", "Factions", "StackCitadels", "AllTradeLocations")
 
 # Legends' perk trees, the way its character tooltip lists them (background.getPerkGroups():
 # the complete perk groups per category, then the perks that belong to no complete group).
@@ -214,10 +233,12 @@ def installed_mods(registered, zip_names):
 #   Found by the in-game batch of 2026-10-13: everything matched except resolve, 3 lower in the lab.
 _POST_SPAWN = {
     "legends_noble_scenario": """
+// Legends 20 has the armor picker in ::Legends.Items and will remove the old one, the only one of Legends 19
+local items = "Items" in ::Legends && "pickLegendArmor" in ::Legends.Items ? ::Legends.Items : ::Const.World.Common;
 foreach (bro in ::World.getPlayerRoster().getAll())
 {
     local armor = bro.getItems().getItemAtSlot(::Const.ItemSlot.Body);
-    local tabard = ::Const.World.Common.pickLegendArmor([[0, ""], [1, "tabard/legend_armor_tabard_noble"]]);
+    local tabard = items.pickLegendArmor([[0, ""], [1, "tabard/legend_armor_tabard_noble"]]);
     if (tabard != null && armor != null)
     {
         tabard.setVariant(1);      // the house banner: looks only, depends on the map
@@ -297,15 +318,16 @@ class Lab:
     def set_mod_setting(self, mod_id, setting, value):
         """Set an MSU mod setting (the in-game "Mod Options"), e.g.
         ("mod_legends", "GenderEquality", "Disabled"). A player's own choices there are
-        part of what decides a roster; the lab starts from the mods' defaults."""
+        part of what decides a roster; the lab starts from the mods' defaults. A value that the
+        page in the game does not offer is a LabError."""
         if "getModSetting" not in self.eng.root.d:
             raise LabError("this profile has no mod settings (MSU is not loaded)")
         try:
-            self.eng.vm.compile("::getModSetting(vargv[0], vargv[1]).set(vargv[2]);", "lab_set").invoke(
-                self.eng.root, (mod_id, setting, value))
+            self.eng.vm.compile(_SET_OPTION, "lab_set").invoke(self.eng.root, (mod_id, setting, value))
         except SqError as e:
             del self.eng.vm.stack[:]
-            raise LabError("mod setting %s:%s = %r: %s" % (mod_id, setting, value, tostring(e.value)))
+            raise LabError("mod setting %s:%s = %r: %s. If you changed the mods, start BB Reroll again."
+                           % (mod_id, setting, value, tostring(e.value)))
 
     def get_mod_setting(self, mod_id, setting):
         try:
@@ -317,41 +339,45 @@ class Lab:
 
     # ------------------------------------------------------------------ origins
     def origins(self):
-        """Origins the new-campaign menu offers: list of (script name, scenario id, title)."""
-        mgr = R.get(self.eng.root.get("Const"), "ScenarioManager")
-        out = []
-        for s in R.get(R.get(mgr, "m"), "Scenarios"):
-            out.append((s.get("ClassName"), call(R.get(s, "getID"), s, ()), tostring(R.get(R.get(s, "m"), "Name"))))
-        return out
+        """Origins the new-campaign menu offers: list of (script name, scenario id, title). The script name is the newest
+        one (legends_ids): the one every setup has for this origin."""
+        return [(legends_ids.scenario(s.get("ClassName")), call(R.get(s, "getID"), s, ()),
+                 tostring(R.get(R.get(s, "m"), "Name"))) for s in self._offered()]
+
+    def _offered(self):
+        return R.get(R.get(R.get(self.eng.root.get("Const"), "ScenarioManager"), "m"), "Scenarios")
 
     def scenario(self, origin):
+        """The origin object for a script name, the newest one or the one this game has (or a scenario id)."""
         s = self._scenarios.get(origin)
         if s is None:
-            s = self._scenarios[origin] = self.world.scenario(origin)
+            newest = legends_ids.scenario(origin)
+            script = next((o.get("ClassName") for o in self._offered()
+                           if legends_ids.scenario(o.get("ClassName")) == newest), origin)
+            s = self._scenarios[origin] = self.world.scenario(script)
         return s
 
     def info(self):
-        """What a seed found here is valid for: the game setup the lab loaded. "map_options": the values of
-        MAP_OPTION_KEYS this lab uses ({key: int or bool}); a setting the game does not have is left out, so a game
-        without Legends or without MSU gives {}. "dlc_complete": whether the installed game (the data folder the lab
-        reads by default, gamedata.game_data_dir) has every DLC file, as Vanilla maps need."""
+        """What a seed found here is valid for: the game setup the lab loaded. "map_options" and "recruit_options": the
+        values this lab uses for the Mod Options of legends_options ({key: int, bool or text}); a setting the game does
+        not have is left out, so a game without Legends or without MSU gives {}. "dlc_complete": whether the installed
+        game (the data folder the lab reads by default, gamedata.game_data_dir) has every DLC file, as Vanilla maps
+        need."""
         root = self.eng.root.d
         out = {"profile": self.profile, "game_version": self.eng.game_version, "legends_version": None,
-               "legends_build": None, "battle_sisters": None, "mods": self.mods(), "map_options": {},
+               "legends_build": None, "mods": self.mods(), "map_options": {}, "recruit_options": {},
                "dlc_complete": gamedata.all_dlc()}
         legends = root.get("Legends")
         if type(legends) is SqTable:
             out["legends_version"] = legends.get("Version")
             out["legends_build"] = legends.get("BuildName")
-            try:
-                out["battle_sisters"] = self.get_mod_setting("mod_legends", "GenderEquality")
-            except LabError:
-                pass
-            for key in MAP_OPTION_KEYS:
-                try:
-                    out["map_options"][key] = self.get_mod_setting("mod_legends", key)
-                except LabError:
-                    pass
+            for name, options in (("map_options", legends_options.MAP_OPTIONS),
+                                  ("recruit_options", legends_options.RECRUIT_OPTIONS)):
+                for option in options:
+                    try:
+                        out[name][option.key] = self.get_mod_setting("mod_legends", option.key)
+                    except LabError:
+                        pass
         return out
 
     def mods(self):
@@ -424,10 +450,9 @@ class Lab:
         ends the roster there: it cleans up as after a full one and returns None. stop_slots: only these slots are asked
         (a view costs a little); None: all of them. Whether a slot's view is the final one is talents.survey's question."""
         eng = self.eng
+        what = "seed %r, origin %r" % (seed, origin)
         if fresh or self._state_spent:
-            self.world.build_state()
-            self.world.add_placeholder_settlements()
-            self._state_spent = False
+            self._new_world(what)
         if stop_after is not None:
             watch = self._watch_brothers()
             del watch["started"][:]
@@ -452,19 +477,41 @@ class Lab:
             self._brother_watch["clear"].invoke(eng.root, ())
             return None
         except SqError as e:
-            eng.vm.note_trace(0)
-            trace = " > ".join(eng.vm.last_trace[-6:])
-            del eng.vm.stack[:]
+            error = self._script_error(what, e)
             try:
                 self._cleanup.invoke(eng.root, (self._stash_capacity,))
             except SqError:
                 del eng.vm.stack[:]
-            raise LabError("seed %r, origin %r: %s (at %s)" % (seed, origin, tostring(e.value), trace))
+            raise error
         finally:
             if stop_after is not None:
                 self._brother_watch["on_complete"] = None
         self._cleanup.invoke(eng.root, (self._stash_capacity,))
         return bros if probe is None else (bros, probed)
+
+    def _new_world(self, what):
+        """A new world state with placeholder towns, as roster() starts from. what: what it is for, in the LabError of a
+        script error; no half-built state is used after one."""
+        self._state_spent = True
+        try:
+            self.world.build_state()
+            self.world.add_placeholder_settlements()
+        except SqError as e:
+            raise self._script_error(what, e)
+        self._state_spent = False
+
+    def start_over(self):
+        """After an error that the lab did not handle itself: forgets the interrupted calls. The next roster gets a new
+        world state."""
+        del self.eng.vm.stack[:]
+        self._state_spent = True
+
+    def _script_error(self, what, e):
+        """The LabError of a script error: what was run, the error and the last calls. Clears the call stack."""
+        vm = self.eng.vm
+        vm.note_trace(0)
+        del vm.stack[:]
+        return LabError("%s: %s (at %s)" % (what, tostring(e.value), " > ".join(vm.last_trace[-6:])))
 
     def watch_rolls(self):
         """From now on every recruit also has "rolls": {stat: {"lo", "hi", "value", "tier"}} — where
@@ -608,10 +655,9 @@ class Lab:
         if not isinstance(n, int) or not 1 <= n <= mapgen.SPAWN_LOOP_CAP:
             raise ValueError("n must be 1 .. %d iterations, not %r" % (mapgen.SPAWN_LOOP_CAP, n))
         eng = self.eng
+        what = "seed %r, Deserters with n=%d" % (seed, n)
         if fresh or self._state_spent:
-            self.world.build_state()
-            self.world.add_placeholder_settlements()
-            self._state_spent = False
+            self._new_world(what)
         if self._no_map is None:
             self._no_map = mapgen.NoMapStart(eng, self.world)
             self._desert_start = eng.vm.compile(_DESERTERS_START, "lab_deserters_start")
@@ -638,13 +684,10 @@ class Lab:
             bros = self._read_roster()
             probed = probe.invoke(eng.root, ()) if probe is not None else None
         except SqError as e:
-            eng.vm.note_trace(0)
-            trace = " > ".join(eng.vm.last_trace[-6:])
-            del eng.vm.stack[:]
-            raise LabError("seed %r, Deserters with n=%d: %s (at %s)" % (seed, n, tostring(e.value), trace))
+            raise self._script_error(what, e)
         except mapgen.MapError as e:
             del eng.vm.stack[:]
-            raise LabError("seed %r, Deserters with n=%d: %s" % (seed, n, e)) from e
+            raise LabError("%s: %s" % (what, e)) from e
         finally:
             stand.restore()
             self._clear_roster()
@@ -655,14 +698,15 @@ class Lab:
         return self.deserters_start(seed, n, fort_xy, size, fresh)["roster"]
 
     def _bro(self, t):
+        """One recruit of _REPORT as plain data. Trait and background ids are the newest ones (legends_ids)."""
         talents = t.get("talents")
         return {
             "name": t.get("name"),
-            "background": t.get("background"),
+            "background": legends_ids.background(t.get("background")),
             "background_name": t.get("background_name"),
             "level": t.get("level"),
             "stars": {short: talents[i] for short, i in self.attr_index.items()},
-            "traits": list(t.get("traits")),
+            "traits": [legends_ids.trait(trait) for trait in t.get("traits")],
             "trait_names": list(t.get("trait_names")),
             "gear": list(t.get("gear")),
             "base": dict(zip(STAT_ORDER, t.get("base_stats"))),

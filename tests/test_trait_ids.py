@@ -2,14 +2,17 @@
 compares a bro's `trait.*` skills, so a perk ID (colossus, fortified_mind,
 steel_brow) or a misspelling (night_blindness) in a list can never match.
 
-LEGENDS_TRAIT_IDS = every `ID = "trait.X"` in Legends 19.4.22
-mod_legends/!!config/trait_defs.nut (identical to 19.3.41). Refresh it when
-checking a new Legends release.
+LEGENDS_TRAIT_IDS = every `ID = "trait.X"` of Legends 19.4.22 and 20.0.9
+(mod_legends/!!config/trait_defs.nut and the trait scripts), by the newest ids
+(bbseed/legends_ids.py). Legends 20 has no legend_appetite_donkey,
+legend_necromancer, legend_nomad and legend_peasant and no new trait. Refresh it
+when checking a new Legends release.
 """
 import pytest
 
 from bbreroll.criteria import DEFAULT_BANNED, DEFAULT_REQUIRED
 from bbreroll.trait_names import TRAIT_NAMES
+from bbseed import legends_ids
 
 LEGENDS_TRAIT_IDS = frozenset({
     "addict", "ailing", "arena_fighter", "arena_veteran", "asthmatic", "athletic", "bleeder",
@@ -21,23 +24,23 @@ LEGENDS_TRAIT_IDS = frozenset({
     "hate_beasts", "hate_greenskins", "hate_undead", "hesitant", "huge", "impatient",
     "insecure", "iron_jaw", "iron_lungs", "irrational", "legend_aggressive", "legend_ambitious",
     "legend_appetite_donkey", "legend_arena_champion", "legend_arena_invictus",
-    "legend_beastslayers", "legend_brothers_in_chains", "legend_cannibalistic",
-    "legend_deathly_spectre", "legend_double_tongued", "legend_fear_dark", "legend_fear_nobles",
-    "legend_fleshless", "legend_gift_of_people", "legend_hate_nobles", "legend_heavy",
-    "legend_horse", "legend_inquisition_disciple", "legend_intensive_training_trait",
-    "legend_light", "legend_lw_relationship", "legend_martial", "legend_natural",
+    "legend_natural_order", "legend_united_in_chains", "legend_cannibalistic",
+    "legend_deathly_spectre", "legend_double_tongued", "legend_nyctophobia", "legend_fear_nobles",
+    "legend_fleshless", "legend_charming", "legend_hate_nobles", "legend_lumbering",
+    "legend_horse", "legend_disciple_of_the_inquisition", "legend_intensive_training",
+    "legend_light", "legend_lone_wolf_relationship", "legend_martial", "legend_talented",
     "legend_necromancer", "legend_nomad", "legend_peasant", "legend_pragmatic",
     "legend_predictable", "legend_prosthetic_ear", "legend_prosthetic_eye",
     "legend_prosthetic_finger", "legend_prosthetic_foot", "legend_prosthetic_forearm",
     "legend_prosthetic_hand", "legend_prosthetic_leg", "legend_prosthetic_nose",
-    "legend_rotten_flesh", "legend_seductive", "legend_slack", "legend_steady_hands",
+    "legend_rotting_flesh", "legend_seductive", "legend_slack", "legend_steady_hands",
     "legend_sureshot", "legend_unpredictable", "legend_withering_aura", "loyal", "lucky", "mad",
-    "night_blind", "night_owl", "noble_killer", "oath_of_camaraderie", "oath_of_distinction",
+    "night_blind", "night_owl", "legend_noble_killer", "oath_of_camaraderie", "oath_of_distinction",
     "oath_of_dominion", "oath_of_endurance", "oath_of_fortification", "oath_of_honor",
     "oath_of_humility", "oath_of_righteousness", "oath_of_sacrifice", "oath_of_valor",
     "oath_of_vengeance", "oath_of_wrath", "old", "optimist", "paranoid", "pessimist",
     "pit_fighter", "player", "quick", "short_sighted", "spartan", "strong", "superstitious",
-    "sure_footing", "survivor", "swift", "teamplayer", "tiny", "tough", "undead_killer",
+    "sure_footing", "survivor", "swift", "teamplayer", "tiny", "tough", "legend_undead_killer",
     "weasel",
 })
 
@@ -45,6 +48,13 @@ LEGENDS_TRAIT_IDS = frozenset({
 @pytest.mark.core
 def test_oracle_size():
     assert len(LEGENDS_TRAIT_IDS) == 129
+
+
+@pytest.mark.core
+def test_the_tool_uses_the_newest_ids():
+    """A list with an old id would show the trait twice: the lab reports the newest ids only."""
+    for name, ids in (("banned", DEFAULT_BANNED), ("required", DEFAULT_REQUIRED), ("names", TRAIT_NAMES)):
+        assert sorted(set(ids) & set(legends_ids.TRAITS)) == [], name
 
 
 @pytest.mark.core

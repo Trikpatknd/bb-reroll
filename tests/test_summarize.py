@@ -39,6 +39,16 @@ def test_partial_lists_rolled_slots():
     assert "Brothers 2, 4, 5: random stars." in out
 
 
+@pytest.mark.edge
+def test_brothers_without_stars():
+    """Legends 20 gives the brothers of the Risen Legion no stars; without a version the newest Legends counts."""
+    assert ohs.summarize("Risen Legion", "20.0.9") == "The brothers of Risen Legion get no stars."
+    assert ohs.summarize("Risen Legion") == ohs.summarize("Risen Legion", "20.0.9")
+    assert ohs.summarize("Risen Legion", "19.4.22") == "All 8 brothers get random stars."
+    assert "Brother 2: HP 2, MDF 1, RDF 1, and random stars" in ohs.summarize("The Cabal", "20.0.9")
+    assert "Brother 2: MDF 2, RDF 1, and random stars" in ohs.summarize("The Cabal", "19.4.22")
+
+
 @pytest.mark.dirty
 def test_unknown_origin_message():
     assert "no data" in ohs.summarize("Nonexistent")
