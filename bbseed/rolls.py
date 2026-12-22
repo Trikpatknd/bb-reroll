@@ -34,8 +34,6 @@ local tables = vargv[0];
 if (!("BBR_RollLog" in ::getroottable())) ::BBR_RollLog <- [];
 local names = ["Hitpoints", "Stamina", "Bravery", "Initiative", "MeleeSkill", "RangedSkill", "MeleeDefense", "RangedDefense"];
 local legends = "Legends" in ::getroottable() && "Backgrounds" in ::Legends && "BaseAttr" in ::Legends.Backgrounds;
-// the Mod Option that says "Enabled" when women have other base stats: its id in Legends 20, else the one in Legends 19
-local difference = legends && ::Legends.Mod.ModSettings.hasSetting("GenderStatDifference") ? "GenderStatDifference" : "GenderEquality";
 local add = function (a, b)
 {
     local out = {};
@@ -65,11 +63,16 @@ foreach (cls in tables)
         local ret = build.acall(args);
         local actor = this.getContainer().getActor();
         local a;
-        if (legends)
+        if (legends && "Hiring" in actor.m && "AttributeLimits" in actor.m.Hiring)
+        {
+            // Legends 20 keeps the ranges that it rolled in, with what each Mod Option did to them
+            a = actor.m.Hiring.AttributeLimits;
+        }
+        else if (legends)
         {
             local tag = vargv.len() > 0 ? vargv[0] : null;
             a = add(::Legends.Backgrounds.BaseAttr.resolve(tag), null);
-            if (::Legends.Mod.ModSettings.getSetting(difference).getValue() == "Enabled" && actor.getGender() == 1)
+            if (::Legends.Mod.ModSettings.getSetting("GenderEquality").getValue() == "Enabled" && actor.getGender() == 1)
                 a = add(a, ::Legends.Backgrounds.BaseAttr.Female);
             a = add(a, this.onChangeAttributes());
             if (vargv.len() > 1 && vargv[1] != null)
