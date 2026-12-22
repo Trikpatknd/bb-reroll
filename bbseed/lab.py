@@ -479,6 +479,12 @@ class Lab:
             raise self._script_error(what, e)
         self._state_spent = False
 
+    def start_over(self):
+        """After an error that the lab did not handle itself: forgets the interrupted calls. The next roster gets a new
+        world state."""
+        del self.eng.vm.stack[:]
+        self._state_spent = True
+
     def _script_error(self, what, e):
         """The LabError of a script error: what was run, the error and the last calls. Clears the call stack."""
         vm = self.eng.vm
