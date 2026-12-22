@@ -677,17 +677,18 @@ def unexplained_stubs(stub_uses):
     return {k: n for k, n in stub_uses.items() if k not in HARMLESS_STUBS}
 
 
-# What the maps were checked against (CLAUDE.md engine fact 16, Checkpoint B): game 1.5.2.3 with Legends 19.4.22 and
-# the mods it needs. HARMLESS_STUBS is the review of the stand-ins for exactly this set; another mod may hook the
-# generator or the settlements and reach a native that nobody reviewed (a map run then raises, see
-# search.checked_world_map), so with any other mod the maps are "not verified". Legends' own assets zip belongs to
-# Legends. The ids are those the mods register with Modern Hooks (and the start of their zip names).
+# What the maps were checked against (CLAUDE.md engine fact 16): game 1.5.2.3 with Legends and the mods it needs.
+# HARMLESS_STUBS is the review of the stand-ins for exactly this set; another mod may hook the generator or the
+# settlements and reach a native that nobody reviewed (a map run then raises, see search.checked_world_map), so with any
+# other mod the maps are "not verified". Legends' own assets zip belongs to Legends. The ids are those the mods register
+# with Modern Hooks (and the start of their zip names).
 VERIFIED_GAME = "1.5.2.3"
 VERIFIED_LEGENDS = "19.4.22"
-# Legends versions whose campaign start is the verified one's (MODLOG "LEGENDS 19.4.23", 2026-11-10: 7 changed scripts, all
-# outside the start - two combat skills, four helmets' draw layer, the version; the rest only line endings; rosters, perk
-# trees, maps and Deserters starts identical on the lab). A new version goes here only with such a check.
-SAME_START_LEGENDS = (VERIFIED_LEGENDS, "19.4.23")
+# The checked Legends versions. 19.4.22 (Checkpoint B) and 20.0.9 (bb_seedlab MODLOG "LEGENDS 20 IN THE GAME", 2026-12-22):
+# campaigns of the running game. 19.4.23: its campaign start is the one of 19.4.22 (MODLOG "LEGENDS 19.4.23", 2026-11-10: 7
+# changed scripts, all outside the start - two combat skills, four helmets' draw layer, the version; the rest only line
+# endings; rosters, perk trees, maps and Deserters starts identical on the lab). A new version goes here only with such a check.
+CHECKED_LEGENDS = (VERIFIED_LEGENDS, "19.4.23", "20.0.9")
 VERIFIED_MOD_IDS = ("mod_legends", "mod_legends_assets", "mod_msu", "mod_modern_hooks")
 NOT_VERIFIED = "Map results are not verified for this setup."
 # What a seed post and the console say about Legends' black-market counter (every map of a search is built at counter 0):
@@ -724,38 +725,41 @@ def other_mods(mods):
     return out
 
 
-# The exact versions of the mods the checked maps ran with (the Legends version is VERIFIED_LEGENDS). Deserters take
-# their brothers from the map, so for them a mod of another version is not verified, even when its zip name is the
-# right one (verified_setup(exact=True)). The ids are those the mods register (Lab.info()["mods"]).
-VERIFIED_MOD_VERSIONS = {"mod_msu": "1.9.0", "mod_modern_hooks": "0.6.0", "mod_legends_assets": "19.4.3"}
-# Other versions with the same campaign start (SAME_START_LEGENDS): Legends 19.4.23 needs its assets 19.4.23, whose one
-# script registers that version and nothing else (the asset file names are the same as in 19.4.3). Modern Hooks 0.7.0
-# changes an error text and scripts of the user interface (bb_seedlab MODLOG "LEGENDS 20": the same rosters and maps).
-SAME_START_MOD_VERSIONS = {"mod_legends_assets": ("19.4.23",), "mod_modern_hooks": ("0.7.0",)}
+# The versions of its mods that belong to CHECKED_LEGENDS. Deserters take their brothers from the map, so for them a mod of
+# another version is not verified, even when its zip name is the right one (verified_setup(exact=True)). The ids are those
+# the mods register (Lab.info()["mods"]). An assets zip has one script, which registers its version and nothing else. Modern
+# Hooks 0.7.0 changes an error text and scripts of the user interface: with 0.6.0 and with 0.7.0 the lab makes the same
+# rosters and maps (bb_seedlab MODLOG "LEGENDS 20"); the campaigns of Legends 20.0.9 in the game ran with 0.7.0.
+VERIFIED_MOD_VERSIONS = {"mod_msu": ("1.9.0",), "mod_modern_hooks": ("0.6.0", "0.7.0"),
+                         "mod_legends_assets": ("19.4.3", "19.4.23", "20.0.9")}
+
+
+def _either(versions):
+    """("1",) -> "1", ("1", "2", "3") -> "1, 2 or 3"."""
+    return " or ".join(filter(None, (", ".join(versions[:-1]), versions[-1])))
 
 
 DESERTERS_UNVERIFIED = ("Deserters need the world map. BB Reroll checked the maps for only two setups. "
-                        "One is Legends 19.4.22 or 19.4.23 with its mods: Legends assets %(mod_legends_assets)s, "
-                        "MSU %(mod_msu)s and Modern Hooks %(mod_modern_hooks)s. "
+                        "One is Legends %s with its mods: Legends assets %s, MSU %s and Modern Hooks %s. "
                         "The other is the base game with all DLCs and no mods. Both use game version 1.5.2.3. "
                         "This game setup is not one of them."
-                        % {mod: " or ".join((version,) + SAME_START_MOD_VERSIONS.get(mod, ()))
-                           for mod, version in VERIFIED_MOD_VERSIONS.items()})
+                        % tuple(_either(versions) for versions in (CHECKED_LEGENDS, *(
+                            VERIFIED_MOD_VERSIONS[mod] for mod in ("mod_legends_assets", "mod_msu", "mod_modern_hooks")))))
 
 
 def wrong_mod_versions(mods):
-    """The mods of this setup that are not the exact verified versions, as "id version" texts. Only mods that tell
+    """The mods of this setup that are not a verified version, as "id version" texts. Only mods that tell
     their version can be checked (Lab.info()["mods"]: {"file", "id", "name", "version"}); a zip file name (a string,
     the GUI's check before a search) cannot, so it is skipped. A verified mod that is not in the list is listed with
     "missing" - but only when the list has mod dicts at all."""
     infos = [m for m in mods or () if not isinstance(m, str)]
     out = []
-    for mod_id, version in VERIFIED_MOD_VERSIONS.items():
+    for mod_id, versions in VERIFIED_MOD_VERSIONS.items():
         found = [m for m in infos if m.get("id") == mod_id]
         if not found:
             if infos:
                 out.append("%s missing" % mod_id)
-        elif any(m.get("version") not in (version,) + SAME_START_MOD_VERSIONS.get(mod_id, ()) for m in found):
+        elif any(m.get("version") not in versions for m in found):
             out.append("%s %s" % (mod_id, ", ".join(str(m.get("version")) for m in found)))
     return out
 
@@ -765,7 +769,7 @@ def verified_setup(game_version, legends_version, mods=None, dlc_complete=True, 
     asked: for Legends only the versions count; for Vanilla None counts as no mod.
 
     exact=True (the Deserters gate): with Legends and mods that tell their versions (Lab.info()["mods"]), MSU, Modern
-    Hooks and Legends' assets must be the versions of VERIFIED_MOD_VERSIONS too (wrong_mod_versions). The default
+    Hooks and Legends' assets must have a version of VERIFIED_MOD_VERSIONS too (wrong_mod_versions). The default
     keeps the loose check, which looks at the mod names only.
 
     legends_version None is the Vanilla setup: its maps are verified only once VANILLA_MAPS_VERIFIED is set, on the
@@ -774,7 +778,7 @@ def verified_setup(game_version, legends_version, mods=None, dlc_complete=True, 
     if legends_version is None:
         return (VANILLA_MAPS_VERIFIED and game_version == VERIFIED_GAME and dlc_complete
                 and (mods is None or not mods))
-    return (game_version == VERIFIED_GAME and legends_version in SAME_START_LEGENDS
+    return (game_version == VERIFIED_GAME and legends_version in CHECKED_LEGENDS
             and (mods is None or not other_mods(mods))
             and not (exact and mods is not None and wrong_mod_versions(mods)))
 

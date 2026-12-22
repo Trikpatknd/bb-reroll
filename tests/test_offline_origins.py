@@ -141,7 +141,7 @@ def test_the_names_are_those_of_the_installed_legends(installed):
     installed(legends=True, mods=["mod_legends.zip"], legends_version="19.4.22")
     assert beggars & set(O.names_for("Legends")) == beggars - {"Beggar"}
     installed(legends=True, mods=["mod_legends.zip"], legends_version="20.0.9")
-    assert beggars & set(O.names_for("Legends")) == {"Beggar"} and len(O.names_for("Legends")) == 33
+    assert beggars & set(O.names_for("Legends")) == {"Beggar"} and len(O.names_for("Legends")) == 34
     assert not beggars & set(O.names_for("Vanilla"))
 
 
@@ -178,8 +178,10 @@ def test_maps_of_an_unknown_legends_version_are_not_verified(installed):
     """No version must not count as the base game."""
     installed(legends=True, mods=[], legends_version=None)
     assert O.verified_for_maps("Legends") is False and O.verified_for_maps("Vanilla") is True
+    installed(legends=True, mods=LEGENDS_MODS, legends_version="20.0.10")
+    assert O.verified_for_maps("Legends") is False and "Deserters" not in O.names_for("Legends")
     installed(legends=True, mods=LEGENDS_MODS, legends_version="20.0.9")
-    assert O.verified_for_maps("Legends") is False
+    assert O.verified_for_maps("Legends") is True and "Deserters" in O.names_for("Legends")
 
 
 @pytest.mark.edge

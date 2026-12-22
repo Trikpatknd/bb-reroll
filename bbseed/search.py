@@ -23,8 +23,8 @@ Criteria follow BB Reroll's model (and its config keys, see --criteria):
             The Map Options go in --mod-setting (mod_legends:Settlements=24 ...).
   Deserters  its brothers are made after the map, so every seed needs its whole map (about 25 s) and the roster comes
             from that one run (the Map Options change the brothers: pass them in --mod-setting). Only on a setup whose
-            maps are verified (Legends 19.4.22 or 19.4.23 / the base game with all DLCs); start the seed as your first campaign
-            after the game starts (Legends' black-market counter).
+            maps are verified (Legends 19.4.22, 19.4.23 or 20.0.9 / the base game with all DLCs); start the seed as your
+            first campaign after the game starts (Legends' black-market counter).
 
 The seeds found are plain campaign seeds: typed into the new-campaign screen of a game
 with the same game version, mods and mod settings, they give this roster. They are made
@@ -1121,8 +1121,8 @@ def map_report(seed, m, origin=None, profile=None, seconds=None, verified=False,
 
 def _setup_note(info, exact=False):
     """The console note for a run with maps on a setup whose maps nobody checked against the game (Lab.info() or a
-    worker's "ready" info: game 1.5.2.3, Legends 19.4.22 and no mod beyond the ones it needs, or the base game with
-    every DLC and no mod, see mapgen.verified_setup); None when the setup is the verified one. An info without
+    worker's "ready" info: game 1.5.2.3, a checked Legends version and no mod beyond the ones it needs, or the base game
+    with every DLC and no mod, see mapgen.verified_setup); None when the setup is a verified one. An info without
     "dlc_complete" counts as not verified for the base game. exact=True (Deserters): the mods must also have the
     versions the maps were checked with. ASCII only."""
     from .mapgen import NOT_VERIFIED, verified_setup

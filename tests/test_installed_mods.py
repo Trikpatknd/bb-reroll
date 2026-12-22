@@ -126,6 +126,17 @@ def test_legends_19_4_23_with_its_assets_is_a_verified_setup():
 
 
 @pytest.mark.core
+def test_legends_20_0_9_is_a_verified_setup():
+    """The running game started 88 campaigns of Legends 20.0.9: the lab gives the same for each of them (bb_seedlab MODLOG
+    "LEGENDS 20 IN THE GAME")."""
+    mods = _legends_mods(mod_legends="20.0.9", mod_legends_assets="20.0.9", mod_modern_hooks="0.7.0")
+    assert mapgen.wrong_mod_versions(mods) == []
+    assert mapgen.verified_setup("1.5.2.3", "20.0.9", mods, True, exact=True) is True
+    assert mapgen.verified_setup("1.5.2.3", "20.0.10", mods, True) is False, "a version nobody checked"
+    assert mapgen.verified_setup("1.5.2.3", "20.0.9", mods + ["mod_other.zip"], True) is False
+
+
+@pytest.mark.core
 def test_modern_hooks_0_7_0_counts_as_checked():
     """0.7.0 changes an error text and the scripts of the user interface: the lab made the same 340 rosters and 12 maps with
     it (bb_seedlab MODLOG "LEGENDS 20"). A player who updates Modern Hooks keeps Deserters."""
@@ -137,8 +148,10 @@ def test_modern_hooks_0_7_0_counts_as_checked():
 
 @pytest.mark.core
 def test_the_deserters_text_names_every_checked_version():
-    for text in ("Legends 19.4.22 or 19.4.23", "Legends assets 19.4.3 or 19.4.23", "MSU 1.9.0 and", "Modern Hooks 0.6.0 or 0.7.0"):
-        assert text in mapgen.DESERTERS_UNVERIFIED
+    assert mapgen.DESERTERS_UNVERIFIED == (
+        "Deserters need the world map. BB Reroll checked the maps for only two setups. One is Legends 19.4.22, 19.4.23 or "
+        "20.0.9 with its mods: Legends assets 19.4.3, 19.4.23 or 20.0.9, MSU 1.9.0 and Modern Hooks 0.6.0 or 0.7.0. The "
+        "other is the base game with all DLCs and no mods. Both use game version 1.5.2.3. This game setup is not one of them.")
 
 
 @pytest.mark.dirty

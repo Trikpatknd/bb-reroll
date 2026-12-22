@@ -452,15 +452,16 @@ def test_unverified_version_shows_the_note(map_app, monkeypatch):
     app = map_app
     # the version comes from the scripts of the mod, not from the name of its zip: a player can rename that
     monkeypatch.setitem(O.FOUND, "mods", ["mod_legends-19.4.22.zip", "mod_msu 479 1.9.0.zip"])
-    for unknown in ("19.5.0", "20.0.9", None):
+    for unknown in ("19.5.0", "20.0.10", None):
         monkeypatch.setitem(O.FOUND, "legends_version", unknown)
         app._apply_map_state()
         assert map_view.NOT_VERIFIED in app.map_note_var.get(), unknown
         assert app.map_note.grid_info()
     monkeypatch.setitem(O.FOUND, "mods", ["mod_legends.zip"])
-    monkeypatch.setitem(O.FOUND, "legends_version", "19.4.22")
-    app._apply_map_state()
-    assert app.map_note_var.get() == "" and not app.map_note.grid_info()
+    for checked in ("20.0.9", "19.4.22"):
+        monkeypatch.setitem(O.FOUND, "legends_version", checked)
+        app._apply_map_state()
+        assert app.map_note_var.get() == "" and not app.map_note.grid_info(), checked
     monkeypatch.setitem(O.FOUND, "game_version", "1.5.3.0")
     app._apply_map_state()
     assert map_view.NOT_VERIFIED in app.map_note_var.get()
@@ -3171,6 +3172,30 @@ def test_a_search_on_legends_20_sends_its_own_mod_options_only(install, calls):
     pump(app, lambda: len(calls) == 3 and not app._searching)
     assert calls[2]["mod_settings"] == with_map["mod_settings"]
     assert app.errors == []
+
+
+@pytest.mark.core
+def test_deserters_of_legends_20_take_its_options_for_brothers_and_map(install, calls, monkeypatch):
+    """The maps of 20.0.9 were checked in the game, so Deserters are in the list there. Of a newer version they are not."""
+    from bbreroll import map_view
+    from bbreroll import offline_origins as O
+    monkeypatch.setitem(O.FOUND, "mods", ["mod_legends-20.0.9.zip", "mod_legends-assets-20.0.9.zip",
+                                          "mod_modern_hooks-0.7.0.zip", "mod_msu-1.9.0.zip"])
+    app = install("20.0.9")
+    assert map_view.NOT_VERIFIED not in app.map_note_var.get()
+    app.origin_var.set("Deserters")
+    app._on_origin_change("Deserters")
+    assert app.origin_var.get() == "Deserters" and map_view.DESERTERS_INFO in app.origin_info_var.get()
+    app.recruit_vars["FemaleGenderPercent"].set("60")
+    app.map_option_vars["WaterLevel"].set("61")
+    app.stars_vars[("1", "res")].set("1")
+    (call,) = search_now(app, calls)
+    assert call["origin"] == "deserters_scenario" and app.errors == []
+    assert call["mod_settings"].keys() == {"mod_legends:" + key for key in RECRUIT20_KEYS + MAP20_KEYS}
+    assert (call["mod_settings"]["mod_legends:FemaleGenderPercent"], call["mod_settings"]["mod_legends:WaterLevel"]) == (60, 61)
+    install("20.0.10")
+    assert app.origin_var.get() != "Deserters" and map_view.NOT_VERIFIED in app.map_note_var.get()
+    assert "The Deserters origin is not in the list." in app.origin_info_var.get()
 
 
 @pytest.mark.dirty
