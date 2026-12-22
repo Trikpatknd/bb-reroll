@@ -2,6 +2,7 @@
 fields. A real App is built (hidden) with a stand-in for the search itself, so no game is
 needed. Guards against a renamed field breaking the search start silently (2026-10-15: the
 "Seeds to test" label rename left the start looking up "Max seeds" — Search did nothing)."""
+import os
 import time
 from pathlib import Path
 
@@ -3292,6 +3293,64 @@ def test_another_game_folder_reads_the_mod_options_of_its_legends(map_app, calls
         app._game_folder = folder
         monkeypatch.undo()
         app._on_setup_change()
+
+
+@pytest.fixture()
+def choose_folder(map_app, monkeypatch):
+    """choose_folder(path): the player selects this game folder. What the origins can roll is read for real, from stand-ins:
+    choose_folder.load(folder) gives the facts of a folder."""
+    from tkinter import filedialog
+    from types import SimpleNamespace
+
+    from bbseed import catalog, gamedata
+    app = map_app
+    folder, facts = app._game_folder, dict(app._catalogs)
+    monkeypatch.setenv("BBSEED_GAME_DATA", "X:/first")
+    monkeypatch.setattr(gamedata, "as_data_dir", lambda chosen: Path(chosen) / "data")
+    monkeypatch.setattr(app, "_warn_old_mod", lambda: None)
+    monkeypatch.setattr(catalog, "load", lambda *a, **k: choose.load(os.environ["BBSEED_GAME_DATA"]))
+    monkeypatch.setattr(gui_module().App, "_ensure_catalog", app.real_ensure_catalog)
+    app._catalogs.clear()
+
+    def choose(path):
+        monkeypatch.setattr(filedialog, "askdirectory", lambda **k: path)
+        app._on_game_folder()
+    choose.load = lambda path: {"talents": {}, "origins": [], "folder": path}
+    yield choose
+    pump(app, lambda: app._catalog_job is None)
+    app._game_folder, app._catalogs = folder, facts
+    monkeypatch.undo()
+    app._on_setup_change()
+
+
+@pytest.mark.core
+def test_another_game_folder_has_its_own_origin_facts(map_app, choose_folder):
+    """The stars, sizes and backgrounds of an origin are those of one game: with the other Legends they are wrong."""
+    app = map_app
+    for path in ("X:/Legends 19", "X:/Legends 20", "X:/Legends 19"):
+        choose_folder(path)
+        pump(app, lambda: "legends" in app._catalogs)
+        assert app._catalog()["folder"] == path
+
+
+@pytest.mark.edge
+def test_origin_facts_that_come_after_a_change_of_the_folder_are_not_used(map_app, choose_folder):
+    import threading
+    app = map_app
+    reading, changed = threading.Event(), threading.Event()
+
+    def load(path):
+        if path == "X:/slow":
+            reading.set()
+            changed.wait(5)
+        return {"talents": {}, "origins": [], "folder": path}
+    choose_folder.load = load
+    choose_folder("X:/slow")
+    pump(app, reading.is_set)
+    choose_folder("X:/Legends 20")
+    changed.set()
+    pump(app, lambda: "legends" in app._catalogs)
+    assert app._catalog()["folder"] == "X:/Legends 20"
 
 
 @pytest.mark.edge

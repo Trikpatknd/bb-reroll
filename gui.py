@@ -687,6 +687,7 @@ class App(ctk.CTk):
         # that broke the build and the "Cannot read..." line stayed for the whole session).
         self._catalog_failed: dict = {}
         self._catalog_job = None          # profile being loaded / built
+        self._catalog_of_old_folder = False     # the game folder changed since that job started
         self._catalog_progress = ""
         self._catalog_stop = threading.Event()
 
@@ -1855,6 +1856,10 @@ class App(ctk.CTk):
     def _ev_catalog_done(self, payload):
         profile, found, failed = (tuple(payload) + (False,))[:3]
         self._catalog_job = None
+        if self._catalog_of_old_folder:
+            self._catalog_of_old_folder = False
+            self._ensure_catalog()
+            return
         if failed:
             self._catalog_failed[profile] = self._catalog_signature(profile)
         else:
@@ -1940,7 +1945,9 @@ class App(ctk.CTk):
             return
         self._game_folder = chosen
         os.environ["BBSEED_GAME_DATA"] = chosen
-        self._catalog_failed.clear()            # another game folder: a failed catalog build is tried again
+        self._catalogs.clear()                  # another game folder: its origins can roll other things
+        self._catalog_of_old_folder = self._catalog_job is not None
+        self._catalog_failed.clear()            # and a failed catalog build is tried again
         O.refresh()
         self._map_versions = (None, None)       # another game: the versions of the last search do not count
         self._map_mods = None
