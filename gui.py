@@ -2954,7 +2954,7 @@ class App(ctk.CTk):
 
     def _copy_roster(self, entry: dict):
         from bbseed.lab import describe
-        text = f"Seed {entry['seed']} — {entry['origin']} — {entry['setup']}\n"
+        text = f"Seed {entry['seed']} · {entry['origin']} · {entry['setup']}\n"
         text += "\n".join(f"{i}. {describe(b)}" for i, b in enumerate(entry["roster"], 1))
         self._copy_to_clipboard(text, label=f"The roster of seed {entry['seed']} is copied.")
 

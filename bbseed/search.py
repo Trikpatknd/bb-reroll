@@ -821,10 +821,10 @@ def _worker(index, workers, profile, mod_settings, origin, criteria, start, limi
                                           "map": confirmed_map if want_map is not None else None}))
             elif first_failure(confirmed, criteria) is not None:
                 out.put(("error", index, "seed %s matched only on the reused world state, not on a fresh "
-                                         "one — skipped" % seed))
+                                         "one. Skipped." % seed))
             else:
                 out.put(("error", index, "seed %s: its map met the map conditions, but not when it was built "
-                                         "again (%s) — skipped" % (seed, failure)))
+                                         "again (%s). Skipped." % (seed, failure)))
 
         for seed in (seeds[index::workers] if checking else numbered()):
             state["tested"] += 1
@@ -1300,7 +1300,7 @@ def main(argv=None):
             if odds["chance"]:
                 hint = ", about 1 in %s seeds matches" % format(round(1 / odds["chance"]), ",")
             elif odds["never"] and odds["tested"] >= 200:
-                hint = ", brother %s never met the criteria" % ", ".join(str(n) for n in odds["never"])
+                hint = ", brother %s never met the conditions" % ", ".join(str(n) for n in odds["never"])
             elif odds.get("never_any") and odds["tested"] >= 200:
                 hint = ", no brother had a wanted background yet"
             elif odds.get("never_map") and odds.get("maps", 0) >= MAP_NEVER_MAPS:

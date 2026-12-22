@@ -76,7 +76,7 @@ HELP_BASE = ("Set the minimum number of ports and towns. A port lets you travel 
              "The base game has no Map Options. Its map depends on the DLCs, so map conditions need all DLCs. "
              "The map does not change the brothers." % MAP_SECONDS)
 OPTIONS_TITLE = ("Map Options. The program reads them from your saved Mod Options. You can change them, "
-                 "for example to the Mod Options of a friend.")
+                 "for example to the Map Options of a friend.")
 READ_BUTTON = "Read my Mod Options"
 OPTIONS_DIFFER = ("These Map Options are not the same as your saved Mod Options. Click Read my Mod Options to use the "
                   "saved values.")

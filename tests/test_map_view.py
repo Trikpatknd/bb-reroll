@@ -240,7 +240,7 @@ def test_saved_option_texts_gives_the_default_for_a_value_of_the_wrong_kind():
 @pytest.mark.core
 def test_the_saved_option_texts_are_the_texts_of_the_brief():
     assert V.OPTIONS_TITLE == ("Map Options. The program reads them from your saved Mod Options. You can change them, "
-                               "for example to the Mod Options of a friend.")
+                               "for example to the Map Options of a friend.")
     assert V.READ_BUTTON == "Read my Mod Options"
     assert V.OPTIONS_DIFFER == ("These Map Options are not the same as your saved Mod Options. Click Read my Mod "
                                 "Options to use the saved values.")
