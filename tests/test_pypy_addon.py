@@ -50,6 +50,15 @@ def test_a_folder_of_another_version_is_ignored_and_says_why(tmp_path):
 
 
 @pytest.mark.dirty
+def test_the_folder_of_an_older_version_is_not_called_damaged(tmp_path):
+    """A player who downloads only the new exe keeps the old folder. The PyPy in it can have other file names."""
+    make_folder(tmp_path, version="4.5.2", leave_out=P._NEEDED[1:2])
+    addon, reason = P.find(tmp_path, "4.6.0")
+    assert addon is None
+    assert reason == P.OTHER_VERSION % (P.FOLDER, "4.5.2", "4.6.0")
+
+
+@pytest.mark.dirty
 @pytest.mark.parametrize("missing", [("pypy", "pypy3.exe"), ("bbseed", "search.py"), ("bbseed", "native_surface.json")])
 def test_a_damaged_folder_is_ignored_and_says_why(tmp_path, missing):
     make_folder(tmp_path, leave_out=(missing,))
@@ -173,10 +182,12 @@ def load_tool():
 
 
 def fake_pypy_zip(tool, path, licence=True):
+    """The names as in the real zip of tool.PYPY_NAME: its library and one of its exes have the Python version in them."""
     prefix = tool.PYPY_NAME + "/"
+    python = tool.PYPY_NAME.split("-")[0]       # "pypy3.12"
     with zipfile.ZipFile(path, "w") as z:
-        for name in ("pypy3.exe", "libpypy3.11-c.dll", "Lib/os.py", "Lib/test/big.py", "tcl/x.tcl") + NEXUS_HELD + (
-                ("LICENSE",) if licence else ()):
+        for name in ("pypy3.exe", "lib%s-c.dll" % python, "Lib/os.py", "Lib/test/big.py", "tcl/x.tcl") + NEXUS_HELD + (
+                python + ".exe", python + "w.exe", python.replace("pypy", "python") + ".exe") + (("LICENSE",) if licence else ()):
             z.writestr(prefix + name, "x")
     return path
 
@@ -184,7 +195,7 @@ def fake_pypy_zip(tool, path, licence=True):
 # Files of the real PyPy zip that Nexus Mods would quarantine or hold (archives inside, scripts) or that no search uses.
 NEXUS_HELD = ("Lib/ensurepip/_bundled/pip-24.0-py3-none-any.whl", "Lib/venv/scripts/nt/activate.bat",
               "Lib/venv/scripts/common/Activate.ps1", "Lib/ctypes/macholib/fetch_macholib.bat", "Lib/_tkinter/tk86t.dll",
-              "python.exe", "pythonw.exe", "pypyw.exe", "pypy3.11.exe")
+              "python.exe", "pythonw.exe", "pypyw.exe", "python3.exe")
 
 
 @pytest.mark.core
