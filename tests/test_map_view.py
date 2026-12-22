@@ -467,5 +467,5 @@ def test_trade_routes_setting_ignores_a_damaged_value():
 @pytest.mark.core
 def test_trade_routes_texts():
     assert V.TRADE_ROUTES_LABEL == "Trade routes"
-    assert V.TRADE_ROUTES_TIP == ("Shows the 3 best trade loops for the start of the game: buy goods where a village "
-                                  "makes them, sell them where they pay most.")
+    assert V.TRADE_ROUTES_TIP == ("Shows the 3 best trade loops for the start of the game: buy goods where they are "
+                                  "cheap, sell them where they pay most.")

@@ -321,7 +321,7 @@ def canvas_scale(summary, screen_height):
 # game. Saved in the settings file as "trade_routes"; off unless the player ticks it.
 TRADE_ROUTES_LABEL = "Trade routes"
 TRADE_ROUTES_TITLE = "Show on the map"
-TRADE_ROUTES_TIP = ("Shows the 3 best trade loops for the start of the game: buy goods where a village makes them, "
+TRADE_ROUTES_TIP = ("Shows the 3 best trade loops for the start of the game: buy goods where they are cheap, "
                     "sell them where they pay most.")
 TRADE_ROUTES_WAIT = "Finding the trade routes..."
 

@@ -10,12 +10,13 @@ CONSTS = {"BaseBuyPrice": 1.0, "BuyPriceNotProducedHere": 1.5, "BuyPriceNotLocal
 NEUTRAL, NORTHERN, SOUTHERN = 0, 1, 2
 
 
-def company(barter=0.0, buy=1.0, sell=1.0, brothers=12):
-    return {"barter": barter, "assets_buy": buy, "assets_sell": sell, "brothers": brothers}
+def company(brothers=12, stock=2):
+    return {"barter": 0.0, "goods_buy": 1.0, "goods_sell": 1.0, "brothers": brothers, "stock": stock}
 
 
-def town(price_mult=1.0, culture=NORTHERN, active=(), port=False, shop=(), market_mult=1.0):
-    return {"shop": [list(e) for e in shop], "price_mult": price_mult, "market_mult": market_mult, "culture": culture,
+def town(price_mult=1.0, culture=NORTHERN, active=(), port=False, shop=(), market_mult=1.0, barter=0.0):
+    return {"shop": [list(e) for e in shop], "price_mult": price_mult, "buy_mult": price_mult * (1.0 - barter),
+            "sell_mult": price_mult * (1.0 + barter), "market_mult": market_mult, "culture": culture,
             "active": list(active), "port": port}
 
 
@@ -32,23 +33,48 @@ def test_expected_count():
     assert trade.expected_count(80) == pytest.approx(0.207921, abs=1e-6)
 
 
-@pytest.mark.core
-def test_town_mults_measured():
-    c = company(barter=0.033)
-    assert trade.town_mults(1.07, c) == pytest.approx((1.03469, 1.10531), abs=1e-5)
-    assert trade.town_mults(1.04, c) == pytest.approx((1.00568, 1.07432), abs=1e-5)
+@pytest.mark.edge
+def test_expected_count_with_a_chance_of_a_third_item():
+    """Legends 20: the Trading Caravan's profession gives a third item with a chance of 0.85. The game's own shops, filled
+    six times for each of 4 of its campaigns, got 2,293 trade goods; this rule expects 2,294 (at most 2 items: 1,738)."""
+    assert trade.expected_count(0, 2.85) == pytest.approx(2.85)
+    two, three = trade.expected_count(20), trade.expected_count(20, 3)
+    assert trade.expected_count(20, 2.85) == pytest.approx(two + 0.85 * (three - two)) and two < three
+    assert trade.expected_count(20, 2.0) == two
 
 
 @pytest.mark.core
 def test_prices():
-    maker = town(1.07, active=["attached_location.amber_collector"])
-    assert trade.buy_price(AMBER, maker, 1.0, company(barter=0.033), CONSTS) == 270
-    buyer = town(1.28)
-    assert trade.sell_price(AMBER, buyer, company(barter=0.033), CONSTS) == 347
+    maker = town(1.07, active=["attached_location.amber_collector"], barter=0.033)
+    assert trade.buy_price(AMBER, maker, 1.0, company(), CONSTS) == 270
+    buyer = town(1.28, barter=0.033)
+    assert trade.sell_price(AMBER, buyer, company(), CONSTS) == 347
     assert trade.sell_price(SILK, town(1.28, culture=NORTHERN), company(), CONSTS) == 654
     # sold where it is made: BaseSellPrice 0.15 (and silk is local in a southern town)
     silk_town = town(1.28, culture=SOUTHERN, active=["attached_location.silk_farm"])
     assert trade.sell_price(SILK, silk_town, company(), CONSTS) == int(460 * 1.28 * 0.15)
+
+
+@pytest.mark.edge
+def test_prices_at_the_edge_of_a_crown_are_the_games():
+    """Four prices of the running game (Legends 20.0.9, 2026-12-22). It calculates in 32-bit floats: Python's own numbers
+    give 908, 504, 525 and 112."""
+    def good(value):
+        return {"value": value, "culture": NEUTRAL, "makers": ["attached_location.mine"], "name": "Ore"}
+    assert trade.sell_price(good(720), town(1.25), company(), CONSTS) == 909
+    assert trade.sell_price(good(400), town(1.25), company(), CONSTS) == 505
+    assert trade.buy_price(good(400), town(1.31, active=["attached_location.mine"]), 1.0, company(), CONSTS) == 524
+    assert trade.buy_price(good(100), town(1.11, active=["attached_location.mine"]), 1.0, company(), CONSTS) == 111
+
+
+@pytest.mark.core
+def test_in_legends_20_a_good_counts_as_made_where_a_shop_has_it():
+    consts = dict(CONSTS, OriginIsMaker=True)
+    other = town()                                      # has no amber collector
+    assert trade.buy_price(AMBER, other, 1.0, company(), CONSTS) == 390
+    assert trade.buy_price(AMBER, other, 1.0, company(), consts) == 260
+    # a good from another town is not made here in either version
+    assert trade.sell_price(AMBER, other, company(), CONSTS) == trade.sell_price(AMBER, other, company(), consts) == 262
 
 
 @pytest.mark.core
@@ -112,7 +138,7 @@ SILK_ID = "trade/silk_item"
 GOODS = {AMBER_ID: AMBER, SILK_ID: SILK}
 
 
-def _map(w, h, places, terrain=None, roads=None, barter=0.0, brothers=12):
+def _map(w, h, places, terrain=None, roads=None, brothers=12):
     """A hand-made summary with a "trade" entry. `places`: one dict per town: x, y and optional price_mult, port,
     makes (a good id the town makes and sells, R 0, P 1.0), shop (entries), culture, market (False = no marketplace)."""
     towns, rows = [], []
@@ -125,12 +151,11 @@ def _map(w, h, places, terrain=None, roads=None, barter=0.0, brothers=12):
         if "makes" in p:
             shop.append([p["makes"], 0, 1.0])
             active += GOODS[p["makes"]]["makers"]
-        rows.append({"shop": shop, "price_mult": p.get("price_mult", 1.0),
-                     "market_mult": 1.0 if p.get("market", True) else None, "culture": p.get("culture", NORTHERN),
-                     "active": active, "port": p.get("port", False)})
+        rows.append(town(p.get("price_mult", 1.0), p.get("culture", NORTHERN), active, p.get("port", False), shop,
+                         1.0 if p.get("market", True) else None))
     return {"size": [w, h], "layout": "even-q-up", "attempts": 1, "terrain": terrain or "L" * (w * h),
             "roads": roads or "." * (w * h), "towns": towns,
-            "trade": {"towns": rows, "goods": GOODS, "company": company(barter=barter, brothers=brothers),
+            "trade": {"towns": rows, "goods": GOODS, "company": company(brothers=brothers),
                       "consts": CONSTS, "speed": SPEED}}
 
 
@@ -167,6 +192,18 @@ def test_two_town_back_and_forth():
         assert path[0] == (a["x"], a["y"])
         assert path[-1] == (b["x"], b["y"])
         assert len(path) == 21                                # 20 steps
+
+
+@pytest.mark.core
+def test_in_legends_20_a_loop_buys_in_every_shop():
+    """The shop of A has amber that nobody makes there. Before Legends 20 it costs too much to sell again; Legends 20 asks
+    the maker's price, and a company with friends in right places finds more of it."""
+    summary = _map(40, 12, [{"x": 5, "y": 5, "shop": [[AMBER_ID, 0, 1.0]]}, {"x": 25, "y": 5, "price_mult": 1.2}])
+    assert trade.find_routes(summary) == []
+    summary["trade"].update(consts=dict(CONSTS, OriginIsMaker=True), company=company(stock=2.85))
+    (route,) = _check_against_full_search(summary)
+    assert route["deals"] == [{"good": "Amber", "buy_in": 0, "sell_in": 1, "each": 315 - 260,
+                               "count": pytest.approx(2.85)}]
 
 
 @pytest.mark.core

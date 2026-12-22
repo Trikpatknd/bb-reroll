@@ -1,7 +1,7 @@
 """Legends 20 on the game's real scripts: rosters, roll ranges, stars and one map. The game folder is the one of the
-fixture `legends20_folder` (conftest.py); skipped without Legends 20 there. These rosters and maps were NOT compared with
-the running game yet: the tests hold what must be true of any right answer (the same seed gives the same brothers, a rolled
-stat lies in its range, the map's own start gives the brothers that a roster gives)."""
+fixture `legends20_folder` (conftest.py); skipped without Legends 20 there. These tests hold what must be true of any right
+answer (the same seed gives the same brothers, a rolled stat lies in its range, the map's own start gives the brothers that
+a roster gives); what the running game gave is in test_legends20_log.py."""
 import pytest
 
 from conftest import boot_in
