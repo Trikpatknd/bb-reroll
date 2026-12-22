@@ -14,10 +14,20 @@ _STATE = "\0state"     # hidden slot on a game state's root-level table -> its n
 _SETTLEMENTS_NUT = """
 local list = ::World.EntityManager.m.Settlements;
 for (local i = 0; i < %d; ++i)
-    list.push({ ClassName = "settlement", Name = "Town " + i, function getNameOnly() { return this.Name; } });
+    list.push({ ClassName = "settlement", Name = "Town " + i, function getNameOnly() { return this.Name; },
+                function isSouthern() { return false; } });
 for (local i = 0; i < %d; ++i)
     list.push({ ClassName = "city_state", SuperName = "settlement", settlement = { ClassName = "settlement" },
-                Name = "City " + i, function getNameOnly() { return this.Name; } });
+                Name = "City " + i, function getNameOnly() { return this.Name; }, function isSouthern() { return true; } });
+"""
+
+
+_FINISH = """
+if ("Assets" in ::World && ::World.Assets != null)
+{
+    ::World.Assets.destroy();
+    ::World.Assets = null;
+}
 """
 
 
@@ -419,6 +429,9 @@ class World:
         """Create the world state and run its real onInit() (mod hooks included),
         with the UI construction and the campaign start switched off."""
         eng = self.engine
+        # The game has no old campaign left here: its world_state.onFinish() destroyed the assets and set World.Assets to
+        # null. Legends 20 reads World.Assets while the new state makes its items, so the old one must be gone.
+        eng.vm.run(_FINISH, "lab_finish")
         self.forget_entity_rosters()
         state = self.new_state("WorldState", "scripts/states/world_state")
         self.state = state
@@ -431,5 +444,6 @@ class World:
         """Roster creation only reads the settlement list for flavour text (town names
         in background descriptions), but it draws one random number per name it picks,
         and whether it picks a city-state name depends on one existing. So the list
-        must be non-empty in both kinds, as on a generated map; the names are filler."""
+        must be non-empty in both kinds, as on a generated map; the names are filler.
+        Legends 19 tells the kinds apart by the class (city_state), Legends 20 by isSouthern()."""
         self.engine.vm.run(_SETTLEMENTS_NUT % (northern, city_states), "lab_settlements")

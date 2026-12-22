@@ -59,6 +59,16 @@ def test_an_origin_answers_to_its_old_and_its_newest_name(legends_lab):
     assert legends_lab.scenario("legends_random_3_scenario").get("ClassName") == "legend_random_3_scenario"
 
 
+@pytest.mark.edge
+def test_a_trait_text_belongs_to_the_traits_own_id(legends_lab):
+    # Legends 19.4.22 lists "Glorious Quickness" under the id cultist_fanatic; a brother with it has the id glorious
+    from bbseed import traits
+    from bbseed.lab import big_stack
+    texts = big_stack(lambda: traits.tooltips(legends_lab.lab))
+    assert [tid for tid, text in texts.items() if text["name"].startswith("Glorious")] == ["glorious"]
+    assert "legend_talented" in texts and "legend_natural" not in texts
+
+
 @pytest.mark.core
 def test_an_older_games_roster_has_the_newest_ids(legends_lab):
     noble = legends_lab.roster("1234567890", "legends_noble_scenario")

@@ -429,10 +429,9 @@ class Lab:
         ends the roster there: it cleans up as after a full one and returns None. stop_slots: only these slots are asked
         (a view costs a little); None: all of them. Whether a slot's view is the final one is talents.survey's question."""
         eng = self.eng
+        what = "seed %r, origin %r" % (seed, origin)
         if fresh or self._state_spent:
-            self.world.build_state()
-            self.world.add_placeholder_settlements()
-            self._state_spent = False
+            self._new_world(what)
         if stop_after is not None:
             watch = self._watch_brothers()
             del watch["started"][:]
@@ -457,19 +456,35 @@ class Lab:
             self._brother_watch["clear"].invoke(eng.root, ())
             return None
         except SqError as e:
-            eng.vm.note_trace(0)
-            trace = " > ".join(eng.vm.last_trace[-6:])
-            del eng.vm.stack[:]
+            error = self._script_error(what, e)
             try:
                 self._cleanup.invoke(eng.root, (self._stash_capacity,))
             except SqError:
                 del eng.vm.stack[:]
-            raise LabError("seed %r, origin %r: %s (at %s)" % (seed, origin, tostring(e.value), trace))
+            raise error
         finally:
             if stop_after is not None:
                 self._brother_watch["on_complete"] = None
         self._cleanup.invoke(eng.root, (self._stash_capacity,))
         return bros if probe is None else (bros, probed)
+
+    def _new_world(self, what):
+        """A new world state with placeholder towns, as roster() starts from. what: what it is for, in the LabError of a
+        script error; no half-built state is used after one."""
+        self._state_spent = True
+        try:
+            self.world.build_state()
+            self.world.add_placeholder_settlements()
+        except SqError as e:
+            raise self._script_error(what, e)
+        self._state_spent = False
+
+    def _script_error(self, what, e):
+        """The LabError of a script error: what was run, the error and the last calls. Clears the call stack."""
+        vm = self.eng.vm
+        vm.note_trace(0)
+        del vm.stack[:]
+        return LabError("%s: %s (at %s)" % (what, tostring(e.value), " > ".join(vm.last_trace[-6:])))
 
     def watch_rolls(self):
         """From now on every recruit also has "rolls": {stat: {"lo", "hi", "value", "tier"}} — where
@@ -613,10 +628,9 @@ class Lab:
         if not isinstance(n, int) or not 1 <= n <= mapgen.SPAWN_LOOP_CAP:
             raise ValueError("n must be 1 .. %d iterations, not %r" % (mapgen.SPAWN_LOOP_CAP, n))
         eng = self.eng
+        what = "seed %r, Deserters with n=%d" % (seed, n)
         if fresh or self._state_spent:
-            self.world.build_state()
-            self.world.add_placeholder_settlements()
-            self._state_spent = False
+            self._new_world(what)
         if self._no_map is None:
             self._no_map = mapgen.NoMapStart(eng, self.world)
             self._desert_start = eng.vm.compile(_DESERTERS_START, "lab_deserters_start")
@@ -643,13 +657,10 @@ class Lab:
             bros = self._read_roster()
             probed = probe.invoke(eng.root, ()) if probe is not None else None
         except SqError as e:
-            eng.vm.note_trace(0)
-            trace = " > ".join(eng.vm.last_trace[-6:])
-            del eng.vm.stack[:]
-            raise LabError("seed %r, Deserters with n=%d: %s (at %s)" % (seed, n, tostring(e.value), trace))
+            raise self._script_error(what, e)
         except mapgen.MapError as e:
             del eng.vm.stack[:]
-            raise LabError("seed %r, Deserters with n=%d: %s" % (seed, n, e)) from e
+            raise LabError("%s: %s" % (what, e)) from e
         finally:
             stand.restore()
             self._clear_roster()

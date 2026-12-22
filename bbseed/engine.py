@@ -472,7 +472,8 @@ class Engine:
                      ("SecondsOfDay", 30.625), ("Time", 30.625), ("TimeOfDay", 2), ("IsDaytime", True)):
             self.world_time.newslot(k, v)
         self.World = self._table("World", {"getTime": lambda this: self.world_time})
-        for name in ("Tactical", "Settings", "Sound", "Music"):
+        self._table("Tactical", {"isActive": lambda this: False})       # no battle runs at a campaign start
+        for name in ("Settings", "Sound", "Music"):
             self._table(name, {})
         # The save folder as the scripts see it. MSU keeps a player's saved mod settings there; the lab
         # reports none, so mod settings are the mods' defaults unless the caller sets them.

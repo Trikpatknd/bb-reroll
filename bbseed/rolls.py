@@ -3,8 +3,9 @@
 A recruit's base stats are rolled once, in character_background.buildAttributes(), from a range
 per stat: the base game rolls once evenly in [low, high] (its own base ranges plus the
 background's onChangeAttributes()); Legends rolls twice and averages, (rand + rand) / 2 in
-integers, from Legends.Backgrounds.BaseAttr plus the female adjustment (Battle Sisters), the
-background's onChangeAttributes() and the attributes of the recruit's perk trees. Measured on
+integers, from Legends.Backgrounds.BaseAttr plus the female adjustment (Legends 19: Battle Sisters;
+Legends 20: Gender Stat Difference), the background's onChangeAttributes() and the attributes of the
+recruit's perk trees. Measured on
 15,000 Legends recruits, the background decides most of a stat; the seed only picks where in
 that range the roll lands. So a roll's tier is its place in that background's own distribution:
 
@@ -33,6 +34,8 @@ local tables = vargv[0];
 if (!("BBR_RollLog" in ::getroottable())) ::BBR_RollLog <- [];
 local names = ["Hitpoints", "Stamina", "Bravery", "Initiative", "MeleeSkill", "RangedSkill", "MeleeDefense", "RangedDefense"];
 local legends = "Legends" in ::getroottable() && "Backgrounds" in ::Legends && "BaseAttr" in ::Legends.Backgrounds;
+// the Mod Option that says "Enabled" when women have other base stats: its id in Legends 20, else the one in Legends 19
+local difference = legends && ::Legends.Mod.ModSettings.hasSetting("GenderStatDifference") ? "GenderStatDifference" : "GenderEquality";
 local add = function (a, b)
 {
     local out = {};
@@ -66,7 +69,7 @@ foreach (cls in tables)
         {
             local tag = vargv.len() > 0 ? vargv[0] : null;
             a = add(::Legends.Backgrounds.BaseAttr.resolve(tag), null);
-            if (::Legends.Mod.ModSettings.getSetting("GenderEquality").getValue() == "Enabled" && actor.getGender() == 1)
+            if (::Legends.Mod.ModSettings.getSetting(difference).getValue() == "Enabled" && actor.getGender() == 1)
                 a = add(a, ::Legends.Backgrounds.BaseAttr.Female);
             a = add(a, this.onChangeAttributes());
             if (vargv.len() > 1 && vargv[1] != null)
