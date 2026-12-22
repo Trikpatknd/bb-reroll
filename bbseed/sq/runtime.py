@@ -109,7 +109,7 @@ class SqTable:
     """Squirrel table: values in a Python dict for speed, plus the node array
     (keys + chain links) that decides iteration order exactly like sqtable.cpp."""
 
-    __slots__ = ("d", "keys", "nxt", "size", "firstfree", "used", "delegate", "addr", "__weakref__")
+    __slots__ = ("d", "keys", "nxt", "size", "firstfree", "used", "delegate", "addr", "again", "__weakref__")
 
     def __init__(self, initial=0):
         size = 4
@@ -123,6 +123,7 @@ class SqTable:
         self.used = 0
         self.delegate = None
         self.addr = new_addr()
+        self.again = None           # the node layout of a clone (see clone()), kept until the next insert or delete
 
     # --- reads ---
     def get(self, key, default=None):
@@ -172,6 +173,7 @@ class SqTable:
 
     def _insert(self, key):
         """SQTable::NewSlot for a key that is not in the table yet."""
+        self.again = None
         keys, nxt = self.keys, self.nxt
         mask = self.size - 1
         mp = sq_hash(key) & mask
@@ -245,6 +247,7 @@ class SqTable:
                 break
             idx = nxt[idx]
         self.used -= 1
+        self.again = None
         self._rehash(False)
         return value
 
@@ -255,18 +258,29 @@ class SqTable:
         self.nxt = [-1] * size
         self.firstfree = size - 1
         self.used = 0
+        self.again = None
         self._rehash(False)
 
     def clone(self):
+        """SQTable::Clone of Squirrel 3.0.4: a table of the same size gets every entry again, in walking order. Entries whose
+        hashes meet can change places by that. Measured in the game (2026-12-22): Legends 20 walks a clone for its list of
+        random traits, and a copy of the node layout gave other traits. The layout is worked out once and kept in `again`:
+        ::new clones the same class tables all the time."""
+        again = self.again
+        if again is None:
+            t = SqTable(self.size)
+            for k in self.keys:
+                if k is not _EMPTY:
+                    t._insert(k)
+            again = self.again = (t.keys, t.nxt, t.size, t.firstfree, t.used)
         t = SqTable.__new__(SqTable)
         t.d = dict(self.d)
-        t.keys = list(self.keys)
-        t.nxt = list(self.nxt)
-        t.size = self.size
-        t.firstfree = self.firstfree
-        t.used = self.used
+        t.keys = list(again[0])
+        t.nxt = list(again[1])
+        t.size, t.firstfree, t.used = again[2:]
         t.delegate = self.delegate
         t.addr = new_addr()
+        t.again = None
         return t
 
 

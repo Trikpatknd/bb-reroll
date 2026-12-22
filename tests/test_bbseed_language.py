@@ -7,7 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from bbseed.sq.vm import VM
-from bbseed.sq.runtime import SqError
+from bbseed.sq.runtime import SqError, SqTable
 
 
 def run(src):
@@ -42,6 +42,47 @@ def test_locals_closures_and_loops():
     local k = 0; while (true) { k++; if (k > 4) break; } print(k);
     '''
     assert run(src) == ["0", "10", "20", "2", "12", "5"]
+
+
+@pytest.mark.core
+def test_clone_inserts_every_entry_again():
+    """SQTable::Clone of Squirrel 3.0.4 walks the table and inserts each entry into a new one of the same size. So entries
+    whose hashes meet can change places, and a clone of a clone can change them again. Legends 20 makes its list of random
+    traits from `clone ::Legends.Trait`: with another order a seed gives other brothers."""
+    src = '''
+    local walk = function (t) { local s = ""; foreach (k, v in t) s += k + v + " "; return s; };
+    local t = { cedar = 1, hazel = 2, birch = 3, pine = 4, ash = 5, yew = 6 };
+    local c = clone t;
+    print(walk(t)); print(walk(c)); print(walk(clone c)); print(walk(clone t)); print(walk(t));
+    '''
+    assert run(src) == ["ash5 cedar1 birch3 yew6 pine4 hazel2 ", "ash5 cedar1 birch3 hazel2 yew6 pine4 ",
+                        "ash5 cedar1 birch3 pine4 yew6 hazel2 ", "ash5 cedar1 birch3 hazel2 yew6 pine4 ",
+                        "ash5 cedar1 birch3 yew6 pine4 hazel2 "]
+
+
+@pytest.mark.edge
+def test_a_clone_follows_every_change_of_its_table():
+    """Clones of one table between inserts and deletes, against the rule written out: a table of the same size that gets the
+    entries in walking order."""
+    import random
+    rnd = random.Random(20)
+    names = ["%s_%d" % (word, n) for word in ("ash", "elm", "oak", "yew") for n in range(12)]
+    moved = 0
+    for _round in range(60):
+        table = SqTable(rnd.choice((0, 5, 20)))
+        for step in range(40):
+            name = rnd.choice(names)
+            if name in table and rnd.random() < 0.5:
+                table.remove(name)
+            else:
+                table.newslot(name, step)
+            clone, rule = table.clone(), SqTable(table.size)
+            for key, value in table.items():
+                rule.newslot(key, value)
+            assert clone.items() == rule.items() and clone.clone().items() == rule.clone().items()
+            assert (clone.size, clone.firstfree, clone.used, clone.nxt) == (rule.size, rule.firstfree, rule.used, rule.nxt)
+            moved += clone.key_list() != table.key_list()
+    assert moved > 100
 
 
 @pytest.mark.core
