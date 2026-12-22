@@ -616,7 +616,6 @@ def test_a_settings_file_from_before_the_map_view_loads_with_the_defaults(map_ap
 # ---- the saved Mod Options (the Map Options the player saved in the game's Mod Options, read from MSU's file)
 @pytest.mark.core
 def test_read_my_mod_options_fills_the_fields(map_app, monkeypatch):
-    import gui
     from bbreroll import map_view
     app = map_app
     app.map_option_vars["Water"].set("40")                  # typed: the read sets it back to the saved value
@@ -638,7 +637,6 @@ def test_read_my_mod_options_fills_the_fields(map_app, monkeypatch):
 
 @pytest.mark.dirty
 def test_read_my_mod_options_without_file(map_app, monkeypatch):
-    import gui
     from bbreroll import map_view
     app = map_app
     app.map_option_vars["Settlements"].set("23")
@@ -653,7 +651,6 @@ def test_read_my_mod_options_without_file(map_app, monkeypatch):
 def test_saved_settings_keep_the_read_values(map_app, monkeypatch):
     import json
     import gui
-    from bbreroll import map_view
     app = map_app
     saved_mod_options(monkeypatch, {"Settlements": 24})
     app._read_saved_options()
@@ -665,7 +662,6 @@ def test_saved_settings_keep_the_read_values(map_app, monkeypatch):
 
 @pytest.mark.core
 def test_start_up_fills_untouched_map_options(map_app, monkeypatch):
-    import gui
     from bbreroll import map_view
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
@@ -680,7 +676,6 @@ def test_start_up_fills_untouched_map_options(map_app, monkeypatch):
 @pytest.mark.edge
 def test_start_up_keeps_typed_map_options(map_app, monkeypatch):
     # the player typed 21 after the program last read the file (which held the defaults): the typed value stays
-    import gui
     from bbreroll import map_view
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
@@ -696,7 +691,6 @@ def test_start_up_keeps_typed_map_options(map_app, monkeypatch):
 
 @pytest.mark.dirty
 def test_start_up_without_a_readable_file_keeps_the_fields(map_app, monkeypatch):
-    import gui
     from bbreroll import map_view
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
@@ -730,7 +724,6 @@ def test_start_up_when_the_read_raises_keeps_the_fields(map_app, monkeypatch):
 def test_start_up_remembers_saved_values_the_fields_already_have(map_app, monkeypatch):
     # the fields hold the saved values, but the settings file's marker is older: the marker is updated, so the next
     # start sees the fields as untouched and fills them again (the saved file wins while nothing was typed)
-    import gui
     from bbreroll import map_view
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
@@ -748,7 +741,6 @@ def test_start_up_remembers_saved_values_the_fields_already_have(map_app, monkey
 def test_the_start_up_read_also_runs_on_vanilla(map_app, monkeypatch):
     # final review F1: the program reads the saved Mod Options at start-up on every setup, so a player who starts on
     # the base game and switches to Legends sees the saved values (the note of a difference stays Legends-only)
-    import gui
     from bbreroll import map_view
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
