@@ -1248,9 +1248,23 @@ def test_an_equally_near_seed_does_not_replace_it(monkeypatch, quick_near):
 @pytest.mark.core
 def test_stop_before_the_limit_with_no_match_shows_the_closest(monkeypatch):
     monkeypatch.setattr(S, "PROGRESS_SECONDS", 0.0)
-    lab = NearLab(hp={3: 2})
-    _found, events = run_search(monkeypatch, lambda: lab, HP3, workers=1, max_seeds=4000,
-                                should_stop=lambda: FakeLab.roster_calls > 5)
+    ended = threading.Event()
+
+    class StoppedLab(NearLab):
+        """Its worker rolls no seed after the Stop: a real one is ended then, a thread went on to the last seed at times
+        and confirmed the closest one (3 of 60 runs on a busy computer)."""
+
+        def roster(self, seed, origin, fresh=True, probe=None):
+            if FakeLab.roster_calls > 5:
+                ended.wait(30)
+            return super().roster(seed, origin, fresh, probe)
+
+    lab = StoppedLab(hp={3: 2})
+    try:
+        _found, events = run_search(monkeypatch, lambda: lab, HP3, workers=1, max_seeds=40,
+                                    should_stop=lambda: FakeLab.roster_calls > 5)
+    finally:
+        ended.set()
     assert [k for k, _p in events][-2:] == ["near", "finished"], "shown, also with no progress event after it"
     assert near_events(events)[0]["seed"] == "0000000003"
     assert near_events(events)[0]["confirmed"] is False, "not rolled again before the limit: the card says so"
