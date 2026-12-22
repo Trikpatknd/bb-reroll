@@ -24,7 +24,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import gamedata, legends_ids, mapgen, profiles
+from . import gamedata, legends_ids, legends_options, mapgen, profiles
 from .engine import Engine
 from .sq import runtime as R
 from .sq.runtime import NativeFn, SqError, SqTable, call, tostring
@@ -143,11 +143,6 @@ return out;
 class _RosterStopped(Exception):
     """stop_after said the seed is decided: leaves the campaign start from inside the scripts (Lab.roster catches it)."""
 
-# The Map Options of Legends' MSU page "Map Options" that change the generated map (mod_legends/register/modsettings.nut;
-# the page's DebugMap only reveals the map), by their setting ids, in the order of the seed post.
-# bbreroll/seed_report.py lists the same keys with their labels: a test keeps both lists equal (bbseed never
-# imports bbreroll).
-MAP_OPTION_KEYS = ("LandRatio", "Water", "Snowline", "Settlements", "Factions", "StackCitadels", "AllTradeLocations")
 
 # Legends' perk trees, the way its character tooltip lists them (background.getPerkGroups():
 # the complete perk groups per category, then the perks that belong to no complete group).
@@ -305,7 +300,8 @@ class Lab:
                 self.eng.root, (mod_id, setting, value))
         except SqError as e:
             del self.eng.vm.stack[:]
-            raise LabError("mod setting %s:%s = %r: %s" % (mod_id, setting, value, tostring(e.value)))
+            raise LabError("mod setting %s:%s = %r: %s. If you changed the mods, start BB Reroll again."
+                           % (mod_id, setting, value, tostring(e.value)))
 
     def get_mod_setting(self, mod_id, setting):
         try:
@@ -336,27 +332,26 @@ class Lab:
         return s
 
     def info(self):
-        """What a seed found here is valid for: the game setup the lab loaded. "map_options": the values of
-        MAP_OPTION_KEYS this lab uses ({key: int or bool}); a setting the game does not have is left out, so a game
-        without Legends or without MSU gives {}. "dlc_complete": whether the installed game (the data folder the lab
-        reads by default, gamedata.game_data_dir) has every DLC file, as Vanilla maps need."""
+        """What a seed found here is valid for: the game setup the lab loaded. "map_options" and "recruit_options": the
+        values this lab uses for the Mod Options of legends_options ({key: int, bool or text}); a setting the game does
+        not have is left out, so a game without Legends or without MSU gives {}. "dlc_complete": whether the installed
+        game (the data folder the lab reads by default, gamedata.game_data_dir) has every DLC file, as Vanilla maps
+        need."""
         root = self.eng.root.d
         out = {"profile": self.profile, "game_version": self.eng.game_version, "legends_version": None,
-               "legends_build": None, "battle_sisters": None, "mods": self.mods(), "map_options": {},
+               "legends_build": None, "mods": self.mods(), "map_options": {}, "recruit_options": {},
                "dlc_complete": gamedata.all_dlc()}
         legends = root.get("Legends")
         if type(legends) is SqTable:
             out["legends_version"] = legends.get("Version")
             out["legends_build"] = legends.get("BuildName")
-            try:
-                out["battle_sisters"] = self.get_mod_setting("mod_legends", "GenderEquality")
-            except LabError:
-                pass
-            for key in MAP_OPTION_KEYS:
-                try:
-                    out["map_options"][key] = self.get_mod_setting("mod_legends", key)
-                except LabError:
-                    pass
+            for name, options in (("map_options", legends_options.MAP_OPTIONS),
+                                  ("recruit_options", legends_options.RECRUIT_OPTIONS)):
+                for option in options:
+                    try:
+                        out[name][option.key] = self.get_mod_setting("mod_legends", option.key)
+                    except LabError:
+                        pass
         return out
 
     def mods(self):

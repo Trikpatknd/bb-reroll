@@ -43,6 +43,15 @@ def test_every_origin_gives_the_same_brothers_on_a_new_and_on_a_used_world(legen
     assert used != legends20_lab.roster("1234567891", script, fresh=False), "another seed gives other brothers"
 
 
+@pytest.mark.dirty
+@pytest.mark.slow
+def test_a_mod_option_of_the_other_legends_says_what_to_do(legends20_lab):
+    """The player can update Legends while BB Reroll is open: its window then still has the options of the old version."""
+    from bbseed.lab import LabError
+    with pytest.raises(LabError, match="mod_legends:GenderEquality.*If you changed the mods, start BB Reroll again"):
+        legends20_lab.set_mod_setting("mod_legends", "GenderEquality", "Enabled")
+
+
 @pytest.mark.core
 @pytest.mark.slow
 def test_recording_the_rolls_and_the_stars_changes_no_brother(legends20_lab, watched_lab):

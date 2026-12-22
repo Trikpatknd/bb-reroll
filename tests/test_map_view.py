@@ -1,15 +1,16 @@
-"""bbreroll/map_view.py: the Map view's fields turned into map conditions and Map Options, the texts, the saved
-values and the small rules the window needs. tkinter-free, no game needed."""
+"""bbreroll/map_view.py: the Map view's fields turned into map conditions, the texts, the saved values and the small
+rules the window needs. The Map Options as fields: tests/test_mod_options.py. tkinter-free, no game needed."""
 import json
 
 import pytest
 
 from bbreroll import map_conditions as MC
 from bbreroll import map_view as V
-from bbseed import mapdraw
+from bbreroll import mod_options
+from bbseed import legends_options, mapdraw
 from bbseed.search import normalize_map
 
-OPTION_KEYS = ["LandRatio", "Water", "Snowline", "Settlements", "Factions", "StackCitadels", "AllTradeLocations"]
+L19, L20 = legends_options.map_options("19.4.22"), legends_options.map_options("20.0.9")
 
 
 def texts(**changes):
@@ -18,22 +19,19 @@ def texts(**changes):
     return out
 
 
-def option_texts(**changes):
-    out = V.default_options()
-    out.update({k: str(v) for k, v in changes.items()})
-    return out
+def build(conditions, options=L19, **changes):
+    """V.build with the Map Options of a Legends at their defaults, but for the changed texts."""
+    texts_of_options = {**mod_options.default_texts(options), **{key: str(v) for key, v in changes.items()}}
+    return V.build(conditions, texts_of_options, options)
 
 
 # ------------------------------------------------------------------ the fields
 @pytest.mark.core
-def test_the_fields_start_with_no_condition_and_the_legends_defaults():
+def test_the_fields_start_with_no_condition():
     c = V.default_conditions()
     assert set(c) == {"ports", "ports_south", "ports_north", "north_band", "city_state", "military", "size1", "size2",
                       "size3"}
     assert c["north_band"] == "33" and all(v == "0" for k, v in c.items() if k != "north_band")
-    assert V.default_options() == {"LandRatio": "50", "Water": "38", "Snowline": "85", "Settlements": "19",
-                                   "Factions": "3", "StackCitadels": "No", "AllTradeLocations": "No"}
-    assert list(V.default_options()) == OPTION_KEYS      # the order of the game's Map Options page
 
 
 @pytest.mark.core
@@ -42,201 +40,118 @@ def test_the_labels_are_the_games():
                                   "north_band": "North band (%)"}
     assert V.TOWN_LABELS == MC.TOWN_TYPES
     assert list(V.TOWN_LABELS.values()) == ["City states", "Strongholds", "Villages", "Towns", "Cities"]
-    assert V.OPTION_LABELS == {"LandRatio": "Land Mass Ratio", "Water": "Water", "Snowline": "Snowline",
-                               "Settlements": "Settlements", "Factions": "Factions",
-                               "StackCitadels": "Decked Out Citadels",
-                               "AllTradeLocations": "All trade buildings available"}
-    # the ranges of mod_legends/register/modsettings.nut:16-25
-    assert V.OPTION_RANGES == {"LandRatio": (45, 70), "Water": (28, 42), "Snowline": (75, 95), "Settlements": (19, 27),
-                               "Factions": (2, 6)}
 
 
 # ------------------------------------------------------------------ build
 @pytest.mark.edge
 def test_no_condition_is_no_map_and_no_map_options():
-    assert V.build(V.default_conditions(), V.default_options()) == (None, None, [])
+    assert build(V.default_conditions()) == (None, None, [])
     # a band alone is no condition; Map Options that do not parse matter only with a condition
-    assert V.build(texts(north_band=50), option_texts(Water="x")) == (None, None, [])
-    assert V.build(texts(north_band="abc"), V.default_options()) == (None, None, [])
+    assert build(texts(north_band=50), Water="x") == (None, None, [])
+    assert build(texts(north_band="abc")) == (None, None, [])
 
 
 @pytest.mark.core
 def test_conditions_become_the_criteria_the_search_takes():
-    criteria, options, errors = V.build(texts(ports=6, ports_south=1, ports_north=2, north_band=40, city_state=2,
-                                              size2=3), V.default_options())
+    conditions = texts(ports=6, ports_south=1, ports_north=2, north_band=40, city_state=2, size2=3)
+    criteria, options, errors = build(conditions)
     assert errors == []
     assert criteria == {"ports": 6, "ports_south": 1, "ports_north": 2, "north_band": 40,
                         "towns": {"city_state": 2, "size2": 3}}
     assert options == {"LandRatio": 50, "Water": 38, "Snowline": 85, "Settlements": 19, "Factions": 3,
                        "StackCitadels": False, "AllTradeLocations": False}
     assert normalize_map(criteria) == criteria          # the search takes them as they are
+    assert build(conditions, L20) == (criteria, legends_options.defaults(L20), [])
 
 
 @pytest.mark.edge
 def test_the_band_is_always_a_number_even_for_a_run_without_northern_ports():
-    criteria, _o, _e = V.build(texts(ports=1, north_band=""), V.default_options())
+    criteria, _o, _e = build(texts(ports=1, north_band=""))
     assert criteria["north_band"] == 33 and isinstance(criteria["north_band"], int)
 
 
 @pytest.mark.edge
 def test_blank_fields_are_zero_and_spaces_are_ignored():
-    criteria, _o, errors = V.build(texts(ports=" 4 ", ports_south="", size1=" "), V.default_options())
+    criteria, _o, errors = build(texts(ports=" 4 ", ports_south="", size1=" "))
     assert errors == [] and criteria["ports"] == 4 and criteria["ports_south"] == 0 and criteria["towns"] == {}
 
 
 @pytest.mark.dirty
 @pytest.mark.parametrize("bad", ["abc", "-1", "2.5", "1e3"])
 def test_a_condition_that_is_not_a_whole_number_is_an_error(bad):
-    criteria, options, errors = V.build(texts(ports=bad, size3=2), V.default_options())
+    criteria, options, errors = build(texts(ports=bad, size3=2))
     assert criteria is None and options is None
     assert errors == ["Ports must be a whole number of 0 or more."]
 
 
 @pytest.mark.dirty
 def test_every_bad_field_is_named_once():
-    _c, _o, errors = V.build(texts(ports_south="x", city_state="y", north_band="0"), V.default_options())
+    _c, options, errors = build(texts(ports_south="x", city_state="y", north_band="0"), Water=43, StackCitadels="maybe")
+    assert options is None
     assert errors == ["Southern ports must be a whole number of 0 or more.",
                       "North band (%) must be a whole number from 1 to 99.",
-                      "City states must be a whole number of 0 or more."]
+                      "City states must be a whole number of 0 or more.",
+                      "Water must be a whole number from 28 to 42.",
+                      "Decked Out Citadels must be Yes or No."]
+    assert build(texts(ports=1), L20, Water=38, WaterLevel=44)[2] == ["Water must be a whole number from 45 to 65."]
 
 
 @pytest.mark.dirty
 @pytest.mark.parametrize("band", ["0", "100", "abc", "33.5"])
 def test_the_band_must_be_1_to_99(band):
     # a map condition is set, so the band is read (the post names it)
-    _c, _o, errors = V.build(texts(ports=1, north_band=band), V.default_options())
+    _c, _o, errors = build(texts(ports=1, north_band=band))
     assert errors == ["North band (%) must be a whole number from 1 to 99."]
 
 
-@pytest.mark.dirty
-def test_the_map_options_are_checked_against_the_games_ranges_when_a_condition_is_set():
-    _c, options, errors = V.build(texts(ports=1), option_texts(LandRatio=44, Water=43, Snowline="x", Settlements=28,
-                                                                Factions=1))
-    assert options is None
-    assert errors == ["Land Mass Ratio must be a whole number from 45 to 70.",
-                      "Water must be a whole number from 28 to 42.",
-                      "Snowline must be a whole number from 75 to 95.",
-                      "Settlements must be a whole number from 19 to 27.",
-                      "Factions must be a whole number from 2 to 6."]
-
-
 @pytest.mark.edge
-def test_the_edges_of_the_ranges_are_allowed_and_yes_no_are_booleans():
-    _c, options, errors = V.build(texts(ports=1), option_texts(LandRatio=70, Water=28, Snowline=95, Settlements=27,
-                                                               Factions=6, StackCitadels="Yes", AllTradeLocations="Yes"))
-    assert errors == []
-    assert options == {"LandRatio": 70, "Water": 28, "Snowline": 95, "Settlements": 27, "Factions": 6,
-                       "StackCitadels": True, "AllTradeLocations": True}
-
-
-@pytest.mark.dirty
-def test_a_yes_no_option_that_is_neither_is_an_error():
-    _c, _o, errors = V.build(texts(ports=1), option_texts(StackCitadels="maybe"))
-    assert errors == ["Decked Out Citadels must be Yes or No."]
-
-
-@pytest.mark.core
-def test_the_search_gets_exactly_the_seven_map_options():
-    _c, options, _e = V.build(texts(ports=1), option_texts(Settlements=24, StackCitadels="Yes"))
-    mod_settings = V.mod_settings(options)
-    assert sorted(mod_settings) == sorted("mod_legends:" + k for k in OPTION_KEYS)
-    assert mod_settings["mod_legends:Settlements"] == 24 and mod_settings["mod_legends:StackCitadels"] is True
-
-
-@pytest.mark.edge
-def test_vanilla_sends_no_map_options():
-    """The base game has no Map Options: none are read, checked or sent to the search (Legends unchanged)."""
-    values = V.default_option_values()
-    assert V.mod_settings(values, "Vanilla") == {}
-    assert V.mod_settings(values, "Legends") == V.mod_settings(values) == {"mod_legends:" + k: v
-                                                                       for k, v in values.items()}
-    criteria, options, errors = V.build(texts(ports=3), option_texts(Settlements="abc", StackCitadels="maybe"),
-                                        vanilla=True)
+def test_vanilla_has_no_map_options():
+    """The base game has no Map Options: none are read or checked."""
+    criteria, options, errors = build(texts(ports=3), (), Settlements="abc", StackCitadels="maybe")
     assert criteria == {"ports": 3, "ports_south": 0, "ports_north": 0, "north_band": 33, "towns": {}}
     assert options == {} and errors == []
-    criteria, options, errors = V.build(texts(ports="x"), option_texts(Settlements="abc"), vanilla=True)
+    criteria, options, errors = build(texts(ports="x"), (), Settlements="abc")
     assert (criteria, options) == (None, None) and errors == ["Ports must be a whole number of 0 or more."]
-    assert V.build(V.default_conditions(), option_texts(Settlements="abc"), vanilla=True) == (None, None, [])
+    assert build(V.default_conditions(), (), Settlements="abc") == (None, None, [])
 
 
 @pytest.mark.edge
 def test_the_settlements_option_changes_what_is_impossible():
     # Strongholds: at most 6 on a map with Settlements 19, at most 9 with 27 (map_conditions.limits)
-    criteria, options19, _e = V.build(texts(military=8), V.default_options())
-    assert MC.problems(criteria, options19) == [
+    criteria, options19, _e = build(texts(military=8))
+    assert MC.problems(criteria, options19, legends="19.4.22") == [
         "Strongholds: a map has a maximum of 6 with these Map Options. Your condition is 8."]
-    criteria, options27, _e = V.build(texts(military=8), option_texts(Settlements=27))
-    assert MC.problems(criteria, options27) == []
-
-
-@pytest.mark.core
-def test_the_default_option_values_are_the_defaults_as_numbers_and_booleans():
-    assert V.default_option_values() == {"LandRatio": 50, "Water": 38, "Snowline": 85, "Settlements": 19, "Factions": 3,
-                                         "StackCitadels": False, "AllTradeLocations": False}
+    criteria, options27, _e = build(texts(military=8), Settlements=27)
+    assert MC.problems(criteria, options27, legends="19.4.22") == []
 
 
 @pytest.mark.core
 def test_a_self_test_spec_fills_the_fields():
-    # "map" is a criteria dict (as the search takes it), "map_options" the seven values as numbers / booleans
-    conditions, options = V.fields_from_spec({"ports": 3, "north_band": 50, "towns": {"city_state": 2, "size1": 4}},
-                                             {"Settlements": 24, "StackCitadels": True})
+    # "map" is a criteria dict (as the search takes it)
+    conditions = V.conditions_from_spec({"ports": 3, "north_band": 50, "towns": {"city_state": 2, "size1": 4}})
     assert conditions == texts(ports=3, north_band=50, city_state=2, size1=4)
-    assert options == option_texts(Settlements=24, StackCitadels="Yes")
-    assert V.fields_from_spec(None, None) == (V.default_conditions(), V.default_options())
+    assert V.conditions_from_spec(None) == V.default_conditions()
     # and the fields build the same conditions back
-    criteria, _o, errors = V.build(conditions, options)
+    criteria, _o, errors = build(conditions)
     assert errors == [] and criteria == {"ports": 3, "ports_south": 0, "ports_north": 0, "north_band": 50,
                                          "towns": {"city_state": 2, "size1": 4}}
 
 
 # ------------------------------------------------------------------ the saved values
 @pytest.mark.core
-def test_the_saved_values_round_trip_through_json():
+def test_the_saved_conditions_round_trip_through_json():
     conditions = texts(ports=5, north_band=50, size1=2)
-    options = option_texts(Settlements=24, StackCitadels="Yes")
-    saved = json.loads(json.dumps(V.to_settings(conditions, options)))
-    assert V.from_settings(saved) == (conditions, options)
+    assert V.from_settings(json.loads(json.dumps({"map": conditions}))) == conditions
 
 
 @pytest.mark.dirty
 def test_a_damaged_settings_file_gives_the_defaults_for_the_damaged_values():
-    saved = {"map": {"ports": 5, "north_band": None, "city_state": [1], "bogus": "7", "size1": True},
-             "map_options": {"Settlements": 22, "Water": {"a": 1}, "StackCitadels": "Maybe"}}
-    conditions, options = V.from_settings(saved)
-    assert conditions == texts(ports=5)                 # a number is kept (as text); the rest is the default
-    assert options == option_texts(Settlements=22)      # "Maybe" is not Yes / No
-    assert V.from_settings({"map": "x", "map_options": 3}) == (V.default_conditions(), V.default_options())
-    assert V.from_settings(None) == (V.default_conditions(), V.default_options())
+    saved = {"map": {"ports": 5, "north_band": None, "city_state": [1], "bogus": "7", "size1": True}}
+    assert V.from_settings(saved) == texts(ports=5)     # a number is kept (as text); the rest is the default
+    assert V.from_settings({"map": "x"}) == V.default_conditions() == V.from_settings({})
 
 
 # ------------------------------------------------------------------ the saved Mod Options
-@pytest.mark.edge
-def test_saved_option_texts_fills_missing_with_defaults():
-    assert V.saved_option_texts({"Settlements": 24, "StackCitadels": True}) == option_texts(Settlements="24",
-                                                                                         StackCitadels="Yes")
-
-
-@pytest.mark.dirty
-def test_saved_option_texts_none():
-    assert V.saved_option_texts(None) is None
-
-
-@pytest.mark.core
-def test_saved_option_texts_takes_every_saved_value_as_text_in_the_games_order():
-    read = {"AllTradeLocations": True, "StackCitadels": False, "Factions": 6, "Settlements": 27, "Snowline": 80,
-            "Water": 33.5, "LandRatio": 61}
-    out = V.saved_option_texts(read)
-    assert out == {"LandRatio": "61", "Water": "33.5", "Snowline": "80", "Settlements": "27", "Factions": "6",
-                   "StackCitadels": "No", "AllTradeLocations": "Yes"}
-    assert list(out) == OPTION_KEYS
-
-
-@pytest.mark.dirty
-def test_saved_option_texts_gives_the_default_for_a_value_of_the_wrong_kind():
-    read = {"Settlements": "24", "Water": True, "StackCitadels": "Yes", "Factions": None, "AllTradeLocations": 1}
-    assert V.saved_option_texts(read) == V.default_options()
-
-
 @pytest.mark.core
 def test_the_saved_option_texts_are_the_texts_of_the_brief():
     assert V.OPTIONS_TITLE == ("Map Options. The program reads them from your saved Mod Options. You can change them, "
@@ -249,92 +164,11 @@ def test_the_saved_option_texts_are_the_texts_of_the_brief():
 
 @pytest.mark.core
 def test_the_help_text_says_the_program_reads_the_saved_mod_options():
-    assert "The program reads them from your saved Mod Options (Legends Mod, page Map Options)." in V.HELP
-    assert "Write the same values" not in V.HELP
-
-
-@pytest.mark.core
-def test_fill_at_startup_first_start():
-    saved = V.saved_option_texts({"Settlements": 24})
-    assert V.fill_at_startup({}, V.default_options(), saved) is True
-    assert V.fill_at_startup({"v": 4, "setup": "Legends"}, V.default_options(), saved) is True
-
-
-@pytest.mark.core
-def test_fill_at_startup_untouched_fields():
-    current = option_texts(Settlements="24")
-    settings = {"map_options": current, "map_options_read": current}
-    assert V.fill_at_startup(settings, current, V.saved_option_texts({"Settlements": 25})) is True
-
-
-@pytest.mark.core
-def test_fill_at_startup_keeps_typed_values():
-    """The player's typed values stay when they differ from the values the program last read."""
-    read = option_texts(Settlements="24")
-    typed = option_texts(Settlements="26")
-    settings = {"map_options": typed, "map_options_read": read}
-    assert V.fill_at_startup(settings, typed, V.saved_option_texts({"Settlements": 24})) is False
-
-
-@pytest.mark.dirty
-def test_fill_at_startup_without_file():
-    assert V.fill_at_startup({}, V.default_options(), None) is False
-    assert V.fill_at_startup({"map_options": V.default_options()}, V.default_options(), None) is False
-
-
-@pytest.mark.dirty
-def test_fill_at_startup_defaults_without_a_valid_marker_fill():
-    """Map Options that the player never typed (the fields hold the defaults) fill from the saved Mod Options, also
-    when the settings file has no valid marker of the last read: a missing marker, or one that is not a dict."""
-    saved = V.saved_option_texts({"Settlements": 24})
-    defaults = V.default_options()
-    assert V.fill_at_startup({"map_options": defaults}, defaults, saved) is True
-    assert V.fill_at_startup({"map_options": defaults, "map_options_read": None}, defaults, saved) is True
-    assert V.fill_at_startup({"map_options": defaults, "map_options_read": "24"}, defaults, saved) is True
-    assert V.fill_at_startup({"map_options": defaults, "map_options_read": [defaults]}, defaults, saved) is True
-
-
-@pytest.mark.dirty
-def test_fill_at_startup_typed_values_without_a_marker_keep_them():
-    """Typed values (not the defaults) with no valid marker stay: the player typed them."""
-    typed = option_texts(Settlements="26")
-    settings = {"map_options": typed}
-    assert V.fill_at_startup(settings, typed, V.saved_option_texts({"Settlements": 24})) is False
-    assert V.fill_at_startup({"map_options": typed, "map_options_read": None}, typed,
-                             V.saved_option_texts({"Settlements": 24})) is False
-
-
-@pytest.mark.edge
-def test_fill_at_startup_defaults_with_a_marker_that_differs_do_not_fill():
-    """A valid marker decides: the fields equal to the defaults but not to the last read values are not filled."""
-    read = option_texts(Settlements="24")
-    settings = {"map_options": V.default_options(), "map_options_read": read}
-    assert V.fill_at_startup(settings, V.default_options(), V.saved_option_texts({"Settlements": 24})) is False
-
-
-@pytest.mark.dirty
-def test_fill_at_startup_never_raises_on_damaged_settings():
-    current = V.default_options()
-    for settings in (None, [], "x", {"map_options": None, "map_options_read": [1]}, {"map_options_read": None}):
-        assert isinstance(V.fill_at_startup(settings, current, current), bool)
-
-
-@pytest.mark.core
-def test_settings_round_trip_keeps_read():
-    conditions, options = texts(ports=5), option_texts(Settlements="24")
-    read = option_texts(Settlements="24", StackCitadels="Yes")
-    saved = V.to_settings(conditions, options, read=read)
-    assert saved["map_options_read"] == read
-    assert json.loads(json.dumps(saved))["map_options_read"] == read
-    assert "map_options_read" not in V.to_settings(conditions, options)
-
-
-@pytest.mark.core
-def test_a_raw_read_is_kept_in_the_text_shape_of_the_map_options():
-    raw = {"LandRatio": 50, "Water": 38, "Snowline": 85, "Settlements": 24, "Factions": 3, "StackCitadels": True,
-           "AllTradeLocations": False}
-    saved = V.to_settings(texts(), option_texts(), read=raw)
-    assert saved["map_options_read"] == option_texts(Settlements="24", StackCitadels="Yes")
+    """The options stand on another page of Legends 20."""
+    text = "The program reads them from your saved Mod Options (Legends Mod, page %s)."
+    assert text % "Map Options" in V.help_text("Legends", "19.4.22")
+    assert text % "Campaign Options" in V.help_text("Legends", "20.0.9")
+    assert text % "Campaign Options" in V.help_text("Legends", "21.0.0"), "an unknown version is like the newest one"
 
 
 # ------------------------------------------------------------------ the game version
@@ -381,16 +215,6 @@ def test_any_mod_beyond_legends_msu_and_modern_hooks_makes_the_maps_not_verified
     assert not V.verified("1.5.2.3", "19.4.22", [{"id": "mod_other"}])
 
 
-@pytest.mark.edge
-def test_the_legends_version_is_read_from_the_mod_file_name():
-    mods = ["mod_legends-19.4.22.zip", "mod_legends-assets-19.4.3.zip", "mod_msu 479 1.9.0 2026-06-23T04-27Z eVJjKbX9c.zip"]
-    assert V.legends_version_from_files(mods) == "19.4.22"
-    assert V.legends_version_from_files(["mod_legends_19.5.0.zip"]) == "19.5.0"
-    assert V.legends_version_from_files(["mod_legends-assets-19.4.3.zip"]) is None
-    assert V.legends_version_from_files(["mod_legends.zip", "other.zip"]) is None
-    assert V.legends_version_from_files([]) is None
-
-
 @pytest.mark.core
 def test_the_view_state_says_why_the_fields_are_closed():
     assert V.view_state("Legends", False, True) == (True, None)
@@ -431,27 +255,30 @@ def test_the_fields_stay_open_while_the_conditions_are_off_so_a_map_option_can_b
 # ------------------------------------------------------------------ texts
 @pytest.mark.core
 def test_the_help_text_names_the_map_time_and_the_map_options():
-    assert V.HELP.startswith("Set the minimum number of ports and towns. A port lets you travel by ship. North band: "
-                             "the top part of the map, in percent. Each map takes about 25 seconds with the default "
-                             "Map Options. Set brother conditions too, if you can. A low Land Mass Ratio with a high "
-                             "Water value can make one map take many minutes.")
-    assert V.SLOW_OPTIONS in V.HELP
-    assert "Mod Options" in V.HELP and "Map Options" in V.HELP
+    start = ("Set the minimum number of ports and towns. A port lets you travel by ship. North band: the top part of "
+             "the map, in percent. Each map takes about 25 seconds with the default Map Options. Set brother "
+             "conditions too, if you can. ")
+    assert V.help_text("Legends", "19.4.22").startswith(
+        start + "A low Land Mass Ratio with a high Water value can make one map take many minutes.")
+    assert V.help_text("Legends", "20.0.9").startswith(start)
+    assert "Land Mass Ratio" not in V.help_text("Legends", "20.0.9"), "Legends 20 does not have it"
+    # 20 maps of 20.0.9 with Water 65 (the maximum): mean 86 s, longest 230 s; with 45 or 50 as fast as the default
+    assert "A high Water value can make one map take several minutes." in V.help_text("Legends", "20.0.9")
     assert V.NOT_VERIFIED == "Map results are not verified for this setup."
 
 
 @pytest.mark.core
 def test_the_time_of_a_map_is_the_time_with_the_default_map_options():
     """Final review M1: 25 s is with Legends' defaults; a low Land Mass Ratio with a high Water value took 352 s for
-    one map. Text only: there is no attempt cap."""
+    one map. Text only: there is no attempt cap. Legends 20 needs the same time (survey of 2026-12-22)."""
     assert V.WAIT == "Each map takes about 25 seconds with the default Map Options."
-    assert "many minutes" in V.SLOW_OPTIONS and "Land Mass Ratio" in V.SLOW_OPTIONS and "Water" in V.SLOW_OPTIONS
 
 
 @pytest.mark.core
 def test_the_help_text_of_legends_has_no_base_game_sentence():
-    assert V.HELP.endswith("The Map Options do not change the brothers.")
-    assert "base game" not in V.HELP
+    for version in ("19.4.22", "20.0.9"):
+        assert V.help_text("Legends", version).endswith("The Map Options do not change the brothers.")
+        assert "base game" not in V.help_text("Legends", version)
 
 
 @pytest.mark.core
@@ -463,7 +290,7 @@ def test_the_base_game_texts_name_no_map_options_and_need_the_dlcs():
                            "The base game has no Map Options. Its map depends on the DLCs, so map conditions need "
                            "all DLCs. The map does not change the brothers.")
     assert V.WAIT_BASE == "Each map takes about 25 seconds."
-    assert V.help_text("Legends") == V.HELP and V.help_text("Vanilla") == V.HELP_BASE
+    assert V.help_text("Vanilla") == V.help_text("Modded") == V.HELP_BASE
     assert V.wait_text("Legends") == V.WAIT and V.wait_text("Vanilla") == V.WAIT_BASE
     assert "Land Mass" not in V.HELP_BASE + V.WAIT_BASE and "default Map Options" not in V.HELP_BASE + V.WAIT_BASE
     assert V.wait_note({"maps": 0}, "Vanilla") == ("Each map takes about 25 seconds. "
@@ -488,10 +315,11 @@ def test_the_tooltips_say_minimum_and_have_no_noun_stack():
 
 @pytest.mark.core
 def test_the_texts_follow_the_simplified_writing_rules():
-    for text in (V.HELP, V.HELP_BASE, V.WAIT_BASE, V.NOT_VERIFIED, V.NEEDS_SETUP, V.NEEDS_ALL_DLC, V.TURNED_OFF,
+    for text in (V.help_text("Legends", "19.4.22"), V.help_text("Legends", "20.0.9"), V.HELP_BASE, V.WAIT_BASE,
+                 V.NOT_VERIFIED, V.NEEDS_SETUP, V.NEEDS_ALL_DLC, V.TURNED_OFF,
                  V.TURNED_OFF_BASE, V.MAP_FATAL_ADVICE, V.MAP_FATAL_ADVICE_BASE, V.WAIT, V.OPTIONS_TITLE,
                  V.READ_BUTTON, V.OPTIONS_DIFFER, V.NO_SAVED_OPTIONS,
-                 V.SLOW_OPTIONS, V.brother_estimate({"chance_brothers": 0.001, "tested": 500, "maps": 3}, True, False)):
+                 V.brother_estimate({"chance_brothers": 0.001, "tested": 500, "maps": 3}, True, False)):
         assert "n't" not in text and "'s " not in text and "criteria" not in text.lower(), text
         assert all(len(sentence.split()) <= 25 for sentence in text.replace("\n", " ").split(". ")), text
 
@@ -589,21 +417,6 @@ def test_the_deserters_wait_note_counts_the_seeds_until_the_estimate_shows():
     assert not V.estimate_ready({"tested": 29, "maps": 29}, map_run=True, map_first=True)
     assert V.estimate_ready({"tested": 30, "maps": 30}, map_run=True, map_first=True)
     assert V.brother_estimate({"tested": 500, "maps": 5, "chance_brothers": 0.01}, map_run=True, map_first=True) == ""
-
-
-@pytest.mark.edge
-def test_a_deserters_run_always_reads_the_map_options_on_legends_only():
-    """The brothers of Deserters depend on the Map Options: a run sends them with no map condition too (build() gives
-    (None, None, []) then). The base game has none."""
-    assert V.build(texts(), option_texts())[1] is None
-    values, errors = V.run_options(option_texts(Settlements=24, StackCitadels="Yes"), "Legends")
-    assert errors == [] and values == dict(V.default_option_values(), Settlements=24, StackCitadels=True)
-    values, errors = V.run_options(option_texts(Settlements=99, Water="x"), "Legends")
-    assert values is None and errors == ["Water must be a whole number from 28 to 42.",
-                                         "Settlements must be a whole number from 19 to 27."]
-    assert V.run_options(option_texts(Settlements=99), "Vanilla") == ({}, [])
-    assert V.run_options(option_texts(Settlements=99), "Modded") == ({}, [])
-    assert V.mod_settings(values or V.default_option_values(), "Vanilla") == {}
 
 
 # ------------------------------------------------------------------ the start marker on the map (stage 2 C1)

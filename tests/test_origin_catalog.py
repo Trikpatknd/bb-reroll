@@ -16,8 +16,8 @@ def _gui_origins():
 
 @pytest.mark.core
 def test_catalog_has_expected_count():
-    # 14 vanilla Legends-hooked + 21 Legends-added (Legends 19.4.22).
-    assert len(ohs.ORIGIN_HARDCODED_STARS) == 35
+    # 14 vanilla Legends-hooked + 21 Legends-added (Legends 19.4.22) + Beggar (the name of Legends 20)
+    assert len(ohs.ORIGIN_HARDCODED_STARS) == 36
 
 
 @pytest.mark.core
@@ -51,6 +51,20 @@ def test_slot_count_matches_gui_bro_count():
         if count is None:
             continue  # Random Party: 4-6 bros, rolled per seed
         assert len(slots) == count, f"{origin}: catalog has {len(slots)} slots, dropdown says {count}"
+
+
+@pytest.mark.core
+def test_two_origins_have_other_stars_on_legends_20():
+    """From the catalogs of 19.4.22 and 20.0.9: all other fixed stars are the same."""
+    assert set(ohs.LEGENDS_20) == {"The Cabal", "Risen Legion"}
+    assert ohs.slots("The Cabal", "19.4.22")[1] == {"mdf": 2, "rdf": 1}
+    assert ohs.slots("The Cabal", "20.0.9")[1] == {"hp": 2, "mdf": 1, "rdf": 1}
+    assert ohs.slots("The Cabal", "20.0.9")[0] == ohs.slots("The Cabal", "19.4.22")[0]
+    assert ohs.slots("Gladiators", "20.0.9") == ohs.ORIGIN_HARDCODED_STARS["Gladiators"] == ohs.slots("Gladiators", "19.4.22")
+    assert ohs.slots("Risen Legion", "19.4.22") == [{}] * 8 and ohs.slots("Risen Legion", "20.0.9") == [None] * 8
+    for origin, slots in ohs.LEGENDS_20.items():
+        assert len(slots) == offline_origins.COUNTS[origin], origin
+    assert ohs.slots("Nonexistent", "20.0.9") is None
 
 
 @pytest.mark.core

@@ -25,7 +25,9 @@ or when no "base" is given — the installed game's own compiled scripts.
 """
 import json
 import os
+import re
 import zipfile
+import zlib
 from pathlib import Path
 
 DEFAULT = "legends"
@@ -68,15 +70,55 @@ def reroll_mod_zips(data):
     return [z for z in _zips(data) if _is_reroll_mod(z)]
 
 
-def _has_legends(zips):
+REGISTER = "scripts/!mods_preload/register_legends.nut"     # Legends 19 and 20: ::Legends <- { ... Version = "20.0.9", ...
+SETTINGS = "mod_legends/register/modsettings.nut"           # ... ::MSU.Class.RangeSetting("Settlements", 19, ...
+
+
+def _legends(zips):
+    """(is Legends among these mod zips?, its version or None, the ids of its Mod Options as a set or None), read from
+    its scripts in the zips; nothing is loaded. The last zip that has a file wins, as in the game. The version comes from
+    the name of the zip when the scripts do not tell it."""
+    there, version, settings = False, None, None
     for z in zips:
         try:
             with zipfile.ZipFile(z) as archive:
-                if any(n.startswith("mod_legends/") for n in archive.namelist()):
-                    return True
+                names = set(archive.namelist())
+                there = there or any(n.startswith("mod_legends/") for n in names)
+                found = re.search(r'\bVersion\s*=\s*"([^"]+)"', _text(archive, REGISTER, names))
+                version = found.group(1) if found else version
+                settings = _setting_ids(_text(archive, SETTINGS, names)) or settings
         except (OSError, zipfile.BadZipFile):
             pass
-    return False
+    if there and version is None:
+        version = _version_in_names([z.name for z in zips])
+    return there, version, settings
+
+
+def _text(archive, name, names):
+    """A script in an open zip as text; "" when it is not there or not readable."""
+    if name not in names:
+        return ""
+    try:
+        return archive.read(name).decode("utf-8", errors="replace")
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile, zlib.error):     # damaged, locked, unknown packing
+        return ""
+
+
+def _setting_ids(text):
+    """The ids in the calls ::MSU.Class.<Kind>Setting("<id>", ...) of a script, without the ones in comments."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    return {found for line in text.splitlines() if not line.lstrip().startswith("//")
+            for found in re.findall(r'\w+Setting\(\s*"(\w+)"', line)}
+
+
+def _version_in_names(names):
+    """The Legends version in the name of its zip (mod_legends-19.4.22.zip), or None. The zip of Legends' assets
+    (mod_legends-assets-19.4.3.zip) is not it."""
+    for name in reversed(names):
+        found = re.match(r"mod_legends[-_ ]v?([0-9]+(?:\.[0-9]+)+)", name, re.IGNORECASE)
+        if found:
+            return found.group(1)
+    return None
 
 
 def vanilla(game_data=None, on_progress=None):
@@ -99,24 +141,26 @@ def modded(game_data=None, on_progress=None):
 def legends(game_data=None, on_progress=None):
     """`modded`, for a game that has the Legends mod."""
     data = _data(game_data)
-    if not _has_legends(mod_zips(data)):
+    if not _legends(mod_zips(data))[0]:
         raise FileNotFoundError("the Legends mod is not in %s" % data)
     return modded(data, on_progress)
 
 
 def installed_summary(game_data=None):
     """What is installed, without loading it: {"data": the game's data folder, "game_version":
-    text or None, "mods": [mod zip names], "legends": is Legends among them?, "reroll_mod":
-    [names of BB Reroll's own in-game mod zips there], "dlc_complete": are all the DLC files
-    there (gamedata.all_dlc)?}. None when no game is found."""
+    text or None, "mods": [mod zip names], "legends": is Legends among them?, "legends_version":
+    text or None, "legends_settings": the ids of its Mod Options (a set) or None when they cannot
+    be read, "reroll_mod": [names of BB Reroll's own in-game mod zips there], "dlc_complete": are
+    all the DLC files there (gamedata.all_dlc)?}. None when no game is found."""
     from . import gamedata
     data = Path(game_data) if game_data else game_data_dir()
     if data is None:
         return None
     zips = mod_zips(data)
+    there, version, settings = _legends(zips)
     return {"data": data, "game_version": gamedata.game_version(data), "mods": [z.name for z in zips],
-            "legends": _has_legends(zips), "reroll_mod": [z.name for z in reroll_mod_zips(data)],
-            "dlc_complete": gamedata.all_dlc(data)}
+            "legends": there, "legends_version": version, "legends_settings": settings,
+            "reroll_mod": [z.name for z in reroll_mod_zips(data)], "dlc_complete": gamedata.all_dlc(data)}
 
 
 # ---------------------------------------------------------------------- research profiles

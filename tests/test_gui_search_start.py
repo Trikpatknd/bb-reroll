@@ -9,7 +9,8 @@ import pytest
 
 ctk = pytest.importorskip("customtkinter")
 
-from bbreroll import screens
+from bbreroll import mod_options, screens
+from bbseed import legends_options
 
 
 @pytest.fixture(scope="module")
@@ -20,14 +21,14 @@ def app(tmp_path_factory):
     from bbreroll import offline_origins as O
     from bbseed import profiles
 
-    found = {"data": Path("X:/Battle Brothers/data"), "game_version": "1.5.2.3", "mods": ["mod_legends.zip"],
-             "legends": True, "reroll_mod": [], "dlc_complete": True}
+    found = {"data": Path("X:/Battle Brothers/data"), "game_version": "1.5.2.3", "mods": ["mod_legends.zip", "mod_other.zip"],
+             "legends": True, "legends_version": "19.4.22", "legends_settings": None, "reroll_mod": [], "dlc_complete": True}
     mp = pytest.MonkeyPatch()
     mp.setattr(profiles, "installed_summary", lambda game_data=None: found)
     mp.setattr(gui, "SETTINGS_PATH", tmp_path_factory.mktemp("gui") / "settings.json")
     real_ensure_catalog = gui.App._ensure_catalog
     mp.setattr(gui.App, "_ensure_catalog", lambda self: None)       # no game, no catalog
-    mp.setattr(gui.msu_settings, "read_map_options", lambda path=None: None)   # no test reads the player's file
+    mp.setattr(gui.msu_settings, "read_options", lambda options, path=None: None)   # no test reads the player's file
     mp.setattr(gui.update_check, "fetch_latest", lambda current, **kw: None)  # no test asks GitHub
     mp.setattr(gui.worker_load, "memory", lambda: (256 << 30, 200 << 30))      # no test depends on this PC's free memory
     mp.setattr(gui.messagebox, "askyesno", lambda *a, **k: True)
@@ -225,7 +226,8 @@ def map_app(app):
     def reset():
         app._map_off = False
         app._options_note = None
-        app._options_read = None
+        app._options_read = {}
+        app._recruit_saved = None
         app._map_versions = (None, None)
         app._map_mods = None
         if app.setup_var.get() != "Legends":        # (rebuilding the grids takes a second: only when needed)
@@ -234,11 +236,13 @@ def map_app(app):
         if app.origin_var.get() != "Trading Caravan":
             app.origin_var.set("Trading Caravan")
             app._on_origin_change("Trading Caravan")
-        conditions, options = map_view.default_conditions(), map_view.default_options()
+        conditions = map_view.default_conditions()
         for key, var in app.map_vars.items():
             var.set(conditions[key])
         for key, var in app.map_option_vars.items():
-            var.set(options[key])
+            var.set(MAP_DEFAULTS[key])
+        for key, var in app.recruit_vars.items():
+            var.set(RECRUIT_DEFAULTS[key])
         for key, var in app.stars_vars.items():
             if key not in app._locked:
                 var.set("0")
@@ -272,6 +276,13 @@ def asked(monkeypatch, answer=True):
     return seen
 
 
+def saved_mod_options(monkeypatch, values):
+    """The saved Mod Options of the game hold these values; None: there is no file."""
+    import gui
+    monkeypatch.setattr(gui.msu_settings, "read_options", lambda options, path=None: None if values is None else {
+        option.key: values[option.key] for option in options if option.key in values})
+
+
 def search_now(app, calls):
     """Press Search; the searches the stand-in saw since."""
     before = len(calls)
@@ -281,7 +292,18 @@ def search_now(app, calls):
     return calls[before:]
 
 
+def shown_options(app):
+    """The Mod Options that the window shows, in their order: those beside Brothers, then the Map Options."""
+    key_of = {box: key for key, box in app._option_boxes.items()}
+    lines = dict.fromkeys(box.master for box in key_of)
+    return [key_of[child] for line in lines for child in line.pack_slaves() if child in key_of]
+
+
 MAP_OPTION_KEYS = ["LandRatio", "Water", "Snowline", "Settlements", "Factions", "StackCitadels", "AllTradeLocations"]
+MAP_DEFAULTS = mod_options.default_texts(legends_options.MAP_OPTIONS)               # every option of Legends 19 and 20
+MAP19_DEFAULTS = mod_options.default_texts(legends_options.map_options("19.4.22"))
+MAP20_DEFAULTS = mod_options.default_texts(legends_options.map_options("20.0.9"))
+RECRUIT_DEFAULTS = mod_options.default_texts(legends_options.RECRUIT_OPTIONS)
 RUN = {"origin": "Trading Caravan", "setup": "Legends", "checking": False}
 
 
@@ -320,8 +342,8 @@ def test_the_map_view_has_a_field_for_everything(map_app):
     from bbreroll import map_view
     app = map_app
     assert set(app.map_vars) == set(map_view.default_conditions())
-    assert list(app.map_option_vars) == MAP_OPTION_KEYS
-    assert {k: v.get() for k, v in app.map_option_vars.items()} == map_view.default_options()
+    assert shown_options(app) == ["GenderEquality"] + MAP_OPTION_KEYS
+    assert {k: v.get() for k, v in app.map_option_vars.items()} == MAP_DEFAULTS
     assert list(map_view.TOWN_LABELS.values()) == ["City states", "Strongholds", "Villages", "Towns", "Cities"]
 
 
@@ -427,11 +449,15 @@ def test_unverified_version_shows_the_note(map_app, monkeypatch):
     from bbreroll import map_view
     from bbreroll import offline_origins as O
     app = map_app
-    monkeypatch.setitem(O.FOUND, "mods", ["mod_legends-19.5.0.zip", "mod_msu 479 1.9.0.zip"])
-    app._apply_map_state()
-    assert map_view.NOT_VERIFIED in app.map_note_var.get()
-    assert app.map_note.grid_info()
-    monkeypatch.setitem(O.FOUND, "mods", ["mod_legends-19.4.22.zip"])
+    # the version comes from the scripts of the mod, not from the name of its zip: a player can rename that
+    monkeypatch.setitem(O.FOUND, "mods", ["mod_legends-19.4.22.zip", "mod_msu 479 1.9.0.zip"])
+    for unknown in ("19.5.0", "20.0.9", None):
+        monkeypatch.setitem(O.FOUND, "legends_version", unknown)
+        app._apply_map_state()
+        assert map_view.NOT_VERIFIED in app.map_note_var.get(), unknown
+        assert app.map_note.grid_info()
+    monkeypatch.setitem(O.FOUND, "mods", ["mod_legends.zip"])
+    monkeypatch.setitem(O.FOUND, "legends_version", "19.4.22")
     app._apply_map_state()
     assert app.map_note_var.get() == "" and not app.map_note.grid_info()
     monkeypatch.setitem(O.FOUND, "game_version", "1.5.3.0")
@@ -594,19 +620,18 @@ def test_read_my_mod_options_fills_the_fields(map_app, monkeypatch):
     from bbreroll import map_view
     app = map_app
     app.map_option_vars["Water"].set("40")                  # typed: the read sets it back to the saved value
-    monkeypatch.setattr(gui.msu_settings, "read_map_options", lambda path=None: None)
+    saved_mod_options(monkeypatch, None)
     assert app._read_saved_options() is False
     assert map_view.NO_SAVED_OPTIONS in app.map_note_var.get(), "a read that finds no file says so"
-    monkeypatch.setattr(gui.msu_settings, "read_map_options",
-                        lambda path=None: {"Settlements": 24, "StackCitadels": True})
+    saved_mod_options(monkeypatch, {"Settlements": 24, "StackCitadels": True})
     assert app._read_saved_options() is True
     texts = {key: var.get() for key, var in app.map_option_vars.items()}
     assert texts["Settlements"] == "24" and texts["StackCitadels"] == "Yes"
-    defaults = map_view.default_options()
+    defaults = MAP_DEFAULTS
     assert all(texts[key] == defaults[key] for key in texts if key not in ("Settlements", "StackCitadels")), \
         "the Map Options the file does not hold have Legends' defaults"
     assert texts["Water"] == defaults["Water"] == "38"
-    assert app._options_read == texts
+    assert app._options_read["map_options"] == {key: texts[key] for key in MAP19_DEFAULTS}
     assert map_view.NO_SAVED_OPTIONS not in app.map_note_var.get(), "a read that works takes the note away"
     assert app._options_note is None
 
@@ -617,11 +642,11 @@ def test_read_my_mod_options_without_file(map_app, monkeypatch):
     from bbreroll import map_view
     app = map_app
     app.map_option_vars["Settlements"].set("23")
-    monkeypatch.setattr(gui.msu_settings, "read_map_options", lambda path=None: None)
+    saved_mod_options(monkeypatch, None)
     assert app._read_saved_options() is False
     assert app.map_option_vars["Settlements"].get() == "23", "the fields stay as they are"
     assert map_view.NO_SAVED_OPTIONS in app.map_note_var.get()
-    assert app._options_read is None
+    assert app._options_read == {}
 
 
 @pytest.mark.core
@@ -630,12 +655,12 @@ def test_saved_settings_keep_the_read_values(map_app, monkeypatch):
     import gui
     from bbreroll import map_view
     app = map_app
-    monkeypatch.setattr(gui.msu_settings, "read_map_options", lambda path=None: {"Settlements": 24})
+    saved_mod_options(monkeypatch, {"Settlements": 24})
     app._read_saved_options()
     app._save_settings()
     data = json.loads(gui.SETTINGS_PATH.read_text(encoding="utf-8"))
     assert data["map_options_read"]["Settlements"] == "24" and data["map_options_read"]["StackCitadels"] == "No"
-    assert set(data["map_options_read"]) == set(map_view.default_options())
+    assert set(data["map_options_read"]) == set(MAP19_DEFAULTS)
 
 
 @pytest.mark.core
@@ -644,12 +669,12 @@ def test_start_up_fills_untouched_map_options(map_app, monkeypatch):
     from bbreroll import map_view
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
-    monkeypatch.setattr(gui.msu_settings, "read_map_options", lambda path=None: {"Settlements": 24})
+    saved_mod_options(monkeypatch, {"Settlements": 24})
     monkeypatch.setattr(app, "_saved", {})                  # no Map Options in the settings file yet
     app._startup_saved_options()
     assert app.map_option_vars["Settlements"].get() == "24"
     assert map_view.OPTIONS_DIFFER not in app.map_note_var.get()
-    assert app._options_read == map_view.saved_option_texts({"Settlements": 24})
+    assert app._options_read["map_options"] == dict(MAP19_DEFAULTS, Settlements="24")
 
 
 @pytest.mark.edge
@@ -659,8 +684,8 @@ def test_start_up_keeps_typed_map_options(map_app, monkeypatch):
     from bbreroll import map_view
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
-    monkeypatch.setattr(gui.msu_settings, "read_map_options", lambda path=None: {"Settlements": 24})
-    read_before = map_view.default_options()
+    saved_mod_options(monkeypatch, {"Settlements": 24})
+    read_before = MAP_DEFAULTS
     monkeypatch.setattr(app, "_saved", {"map_options": dict(read_before, Settlements="21"),
                                         "map_options_read": read_before})
     app.map_option_vars["Settlements"].set("21")
@@ -676,7 +701,7 @@ def test_start_up_without_a_readable_file_keeps_the_fields(map_app, monkeypatch)
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
     app.map_option_vars["Water"].set("40")
-    monkeypatch.setattr(gui.msu_settings, "read_map_options", lambda path=None: None)
+    saved_mod_options(monkeypatch, None)
     monkeypatch.setattr(app, "_saved", {})
     app._startup_saved_options()                            # no exception
     assert app.map_option_vars["Water"].get() == "40"
@@ -692,9 +717,9 @@ def test_start_up_when_the_read_raises_keeps_the_fields(map_app, monkeypatch):
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
     app.map_option_vars["Water"].set("40")
 
-    def unreadable(path=None):
+    def unreadable(options, path=None):
         raise OSError("the save file is locked")
-    monkeypatch.setattr(gui.msu_settings, "read_map_options", unreadable)
+    monkeypatch.setattr(gui.msu_settings, "read_options", unreadable)
     monkeypatch.setattr(app, "_saved", {})
     app._startup_saved_options()                            # no exception
     assert app.map_option_vars["Water"].get() == "40"
@@ -709,12 +734,12 @@ def test_start_up_remembers_saved_values_the_fields_already_have(map_app, monkey
     from bbreroll import map_view
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
-    monkeypatch.setattr(gui.msu_settings, "read_map_options", lambda path=None: {"Settlements": 24})
+    saved_mod_options(monkeypatch, {"Settlements": 24})
     app.map_option_vars["Settlements"].set("24")
-    monkeypatch.setattr(app, "_saved", {"map_options": dict(map_view.default_options(), Settlements="24"),
-                                        "map_options_read": map_view.default_options()})
+    monkeypatch.setattr(app, "_saved", {"map_options": dict(MAP_DEFAULTS, Settlements="24"),
+                                        "map_options_read": MAP_DEFAULTS})
     app._startup_saved_options()
-    assert app._options_read == map_view.saved_option_texts({"Settlements": 24})
+    assert app._options_read["map_options"] == dict(MAP19_DEFAULTS, Settlements="24")
     assert app.map_option_vars["Settlements"].get() == "24"
     assert map_view.OPTIONS_DIFFER not in app.map_note_var.get()
 
@@ -727,8 +752,7 @@ def test_the_start_up_read_also_runs_on_vanilla(map_app, monkeypatch):
     from bbreroll import map_view
     app = map_app
     monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
-    monkeypatch.setattr(gui.msu_settings, "read_map_options",
-                        lambda path=None: {"Settlements": 24, "StackCitadels": True})
+    saved_mod_options(monkeypatch, {"Settlements": 24, "StackCitadels": True})
     monkeypatch.setattr(app, "_saved", {})                  # no Map Options in the settings file yet
     app.setup_var.set("Vanilla")
     app._on_setup_change()
@@ -736,7 +760,7 @@ def test_the_start_up_read_also_runs_on_vanilla(map_app, monkeypatch):
     app.setup_var.set("Legends")
     app._on_setup_change()
     assert app.map_option_vars["Settlements"].get() == "24"
-    assert app.map_option_vars["StackCitadels"].get() == map_view.YES
+    assert app.map_option_vars["StackCitadels"].get() == mod_options.YES
     assert map_view.OPTIONS_DIFFER not in app.map_note_var.get()
 
 
@@ -745,7 +769,7 @@ def test_a_self_test_never_reads_the_saved_options(map_app, monkeypatch):
     import gui
     app = map_app
     seen = []
-    monkeypatch.setattr(gui.msu_settings, "read_map_options", lambda path=None: seen.append(path) or {"Settlements": 24})
+    monkeypatch.setattr(gui.msu_settings, "read_options", lambda options, path=None: seen.append(path) or {"Settlements": 24})
     monkeypatch.setenv("BB_REROLL_SELFTEST", "spec.json")
     app._startup_saved_options()
     assert seen == [] and app.map_option_vars["Settlements"].get() == "19"
@@ -762,11 +786,11 @@ def result(app, seed, summary=None):
     return app._matches[0]
 
 
-ROSTER_INFO = {"legends_version": "19.4.22", "legends_build": "Bandits & Greenskins", "battle_sisters": "Enabled",
-               "game_version": "1.5.2.3", "mods": [{"name": "Legends Mod", "version": "19.4.22"}],
+ROSTER_INFO = {"legends_version": "19.4.22", "legends_build": "Bandits & Greenskins",
+               "recruit_options": {"GenderEquality": "Enabled"}, "game_version": "1.5.2.3", "mods": [{"name": "Legends Mod", "version": "19.4.22"}],
                "map_options": {"LandRatio": 50, "Water": 38, "Snowline": 85, "Settlements": 24, "Factions": 3,
                                "StackCitadels": False, "AllTradeLocations": True}}
-VANILLA_INFO = {"legends_version": None, "legends_build": None, "battle_sisters": None,
+VANILLA_INFO = {"legends_version": None, "legends_build": None, "recruit_options": {},
                 "game_version": "1.5.2.3", "mods": [], "map_options": {}}
 
 
@@ -778,7 +802,7 @@ def test_a_roster_only_post_is_what_it_was_before_the_map_view(map_app, calls):
     search_now(app, calls)                  # sets the run
     app._ev_ready((1, 1, ROSTER_INFO))
     assert app._report_info == {"version": "19.4.22", "build_name": "Bandits & Greenskins",
-                                "battle_sisters": "Enabled", "origin": app._run["origin"], "map_options": {},
+                                "recruit_options": {"GenderEquality": "Enabled"}, "origin": app._run["origin"], "map_options": {},
                                 "game_version": "1.5.2.3", "mods": ROSTER_INFO["mods"], "legends": True,
                                 "dlc_complete": None}, \
         "no map condition: the Map Options are not part of the post"
@@ -1221,10 +1245,10 @@ def test_the_progress_of_a_map_search_shows_the_wait_note_and_the_never_notice(m
 @pytest.mark.core
 def test_a_self_test_spec_sets_the_map_fields(map_app):
     app = map_app
-    app._set_map_fields({"ports": 3, "towns": {"city_state": 2}}, {"Settlements": 24, "StackCitadels": True})
+    app._set_spec_options({"map": {"ports": 3, "towns": {"city_state": 2}}, "map_options": {"Settlements": 24, "StackCitadels": True}})
     assert app.map_vars["ports"].get() == "3" and app.map_vars["city_state"].get() == "2"
     assert app.map_option_vars["Settlements"].get() == "24" and app.map_option_vars["StackCitadels"].get() == "Yes"
-    app._set_map_fields(None, None)
+    app._set_spec_options({})
     assert app.map_vars["ports"].get() == "0" and app.map_option_vars["Settlements"].get() == "19"
 
 
@@ -1511,7 +1535,7 @@ def test_the_base_game_map_texts_name_the_dlcs_and_no_map_options(map_app, calls
     assert app.grid_help.cget("text") == map_view.HELP_BASE
     app.setup_var.set("Legends")
     app._on_setup_change()
-    assert app.grid_help.cget("text") == map_view.HELP
+    assert app.grid_help.cget("text") == map_view.help_text("Legends", "19.4.22")
     app.setup_var.set("Vanilla")
     app._on_setup_change()
     assert app.grid_help.cget("text") == map_view.HELP_BASE
@@ -1702,7 +1726,8 @@ def test_a_deserters_seed_post_lists_the_map_options_and_the_counter_line(desert
     options = {"LandRatio": 50, "Water": 38, "Snowline": 85, "Settlements": 24, "Factions": 3,
                "StackCitadels": False, "AllTradeLocations": False}
     app._ev_ready((1, 1, {"legends_version": "19.4.22", "legends_build": "Bandits & Greenskins",
-                          "game_version": "1.5.2.3", "battle_sisters": "Enabled", "mods": [], "map_options": options}))
+                          "game_version": "1.5.2.3", "recruit_options": {"GenderEquality": "Enabled"}, "mods": [],
+                          "map_options": options}))
     app._ev_match({"seed": "0000000001", "stable": True, "failure": None, "map": None, "roster": [
         {"name": "A", "background": "background.deserter", "background_name": "Background: Deserter",
          "stars": {"hp": 1, "msk": 2}, "traits": [], "trait_names": []}]})
@@ -3042,3 +3067,364 @@ def test_the_trade_routes_box_is_saved(map_app, tmp_path, monkeypatch):
     app.trade_routes_var.set(False)
     app._save_settings()
     assert json.loads(path.read_text(encoding="utf-8"))["trade_routes"] is False
+
+
+# ====================================================================== Legends 19 and Legends 20
+# The two generations of Legends have other Mod Options, trait ids and origins (bbseed/legends_options.py, legends_ids.py).
+# The window shows and sends those of the installed one, and one settings file serves both.
+RECRUIT20_KEYS = ["FemaleGenderPercent", "GenderStatDifference", "CommanderAvatarGender"]
+MAP20_KEYS = ["WaterLevel", "Snowline", "Settlements", "Factions", "StackCitadels", "AllTradeLocations"]
+RECRUIT20 = {"mod_legends:FemaleGenderPercent": 25, "mod_legends:GenderStatDifference": "Enabled",
+             "mod_legends:CommanderAvatarGender": "Random"}
+SETTINGS19 = {"GenderEquality", "SkipCamp", *MAP_OPTION_KEYS}       # what mod_legends registers (a few of them)
+SETTINGS20 = {"EnemyFemaleGenderPercent", "SkipCamp", *RECRUIT20_KEYS, *MAP20_KEYS}
+
+
+@pytest.fixture()
+def install(map_app, monkeypatch):
+    """install(version, settings): another Legends in the game folder. The window sees it as after a click on "Game
+    folder"; the fixture's own Legends 19.4.22 comes back."""
+    from bbreroll import offline_origins as O
+
+    def run(version, settings=None):
+        monkeypatch.setitem(O.FOUND, "legends_version", version)
+        monkeypatch.setitem(O.FOUND, "legends_settings", settings)
+        map_app._on_setup_change()
+        return map_app
+    yield run
+    monkeypatch.undo()
+    map_app._on_setup_change()
+
+
+@pytest.fixture()
+def restart(map_app, monkeypatch):
+    """restart(data): the window after a new start of the program with this settings file."""
+    import json
+    import gui
+    app = map_app
+    before = app._saved, app.banned_known, app.required_known, app.trait_display
+    monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
+
+    def run(data):
+        gui.SETTINGS_PATH.write_text(json.dumps(data), encoding="utf-8")
+        app._saved = app._read_settings()
+        app.banned_known = app._saved_list("known_banned", gui.DEFAULT_BANNED)
+        app.required_known = app._saved_list("known_required", gui.DEFAULT_REQUIRED)
+        app.trait_display = dict(gui.TRAIT_NAMES)
+        app._load_settings()
+        app._on_setup_change()
+        app._startup_saved_options()
+        app._restore_criteria()
+        return app
+    yield run
+    app._saved, app.banned_known, app.required_known, app.trait_display = before
+    app._populate_trait_pane("banned")
+    app._populate_trait_pane("required")
+    app.geometry(screens.window_position())
+
+
+def saved_file(app):
+    """What the settings file holds after a save."""
+    import json
+    import gui
+    app._save_settings()
+    return json.loads(gui.SETTINGS_PATH.read_text(encoding="utf-8"))
+
+
+@pytest.mark.core
+def test_the_window_shows_the_mod_options_of_the_installed_legends(install):
+    app = install("20.0.9")
+    assert shown_options(app) == RECRUIT20_KEYS + MAP20_KEYS
+    app.setup_var.set("Vanilla")
+    app._on_setup_change()
+    assert shown_options(app) == [], "the base game has no Mod Options"
+    app.setup_var.set("Legends")
+    app._on_setup_change()
+    assert shown_options(app) == RECRUIT20_KEYS + MAP20_KEYS
+    install("19.4.23")
+    assert shown_options(app) == ["GenderEquality"] + MAP_OPTION_KEYS
+
+
+@pytest.mark.edge
+def test_the_fields_of_each_legends_fit_the_smallest_window(install):
+    """Every label and menu of the first line and of the Map Options line can be read in full (960 pixels, less the
+    borders of the window and of the panel)."""
+    import gui
+    room = gui.WINDOW_MIN[0] - 2 * (10 + 14)
+    for version in ("19.4.22", "20.0.9"):
+        app = install(version)
+        app.update_idletasks()
+        for line in {box.master for box in app._option_boxes.values()}:
+            needed = line.winfo_reqwidth() / app._get_window_scaling()
+            assert needed <= room, (version, needed)
+
+
+@pytest.mark.core
+def test_a_search_on_legends_20_sends_its_own_mod_options_only(install, calls):
+    app = install("20.0.9")
+    (roster_only,) = search_now(app, calls)
+    assert roster_only["mod_settings"] == RECRUIT20 and "map" not in roster_only["criteria"]
+    app.recruit_vars["FemaleGenderPercent"].set("60")
+    app.recruit_vars["CommanderAvatarGender"].set("Female")
+    app.map_vars["ports"].set("3")
+    app.map_option_vars["WaterLevel"].set("61")
+    (with_map,) = search_now(app, calls)
+    assert with_map["mod_settings"] == {
+        **RECRUIT20, "mod_legends:FemaleGenderPercent": 60, "mod_legends:CommanderAvatarGender": "Female",
+        "mod_legends:WaterLevel": 61, "mod_legends:Snowline": 85, "mod_legends:Settlements": 19, "mod_legends:Factions": 3,
+        "mod_legends:StackCitadels": False, "mod_legends:AllTradeLocations": False}
+    app.check_seed_var.set("1234567890")
+    app._on_check_seed()
+    pump(app, lambda: len(calls) == 3 and not app._searching)
+    assert calls[2]["mod_settings"] == with_map["mod_settings"]
+    assert app.errors == []
+
+
+@pytest.mark.dirty
+def test_a_newer_legends_that_dropped_an_option_still_searches(install, calls):
+    # setting an option that the installed Legends does not have is an error of the game's scripts: the search stops
+    dropped = {"CommanderAvatarGender", "Factions"}
+    app = install("20.1.0", SETTINGS20 - dropped)
+    assert shown_options(app) == [key for key in RECRUIT20_KEYS + MAP20_KEYS if key not in dropped]
+    app.map_vars["ports"].set("3")
+    (call,) = search_now(app, calls)
+    assert call["mod_settings"].keys() == {"mod_legends:" + key for key in RECRUIT20_KEYS + MAP20_KEYS} - {
+        "mod_legends:" + key for key in dropped}
+    assert app.errors == []
+
+
+@pytest.mark.dirty
+def test_a_damaged_recruit_option_stops_the_search_with_a_message(map_app, calls):
+    app = map_app
+    app.recruit_vars["GenderEquality"].set("Perhaps")
+    message = "Battle Sisters must be Disabled, Enabled or Enabled (Cosmetic)."
+    assert search_now(app, calls) == [] and [m for _title, m in app.errors] == [message]
+    app.errors.clear()
+    app.check_seed_var.set("1234567890")
+    app._on_check_seed()
+    assert calls == [] and [m for _title, m in app.errors] == [message]
+
+
+@pytest.mark.edge
+def test_the_help_of_the_map_view_is_that_of_the_installed_legends(install):
+    from bbreroll import map_view
+    app = install("20.0.9")
+    app.grid_mode_var.set("Map")
+    app._on_grid_mode()
+    assert app.grid_help.cget("text") == map_view.help_text("Legends", "20.0.9")
+    install("19.4.22")
+    assert app.grid_help.cget("text") == map_view.help_text("Legends", "19.4.22") != map_view.help_text("Legends", "20.0.9")
+
+
+# ---- the settings file
+@pytest.mark.core
+def test_a_settings_file_of_4_5_opens_with_the_ids_of_today(install, restart, calls):
+    install("20.0.9")
+    app = restart({
+        "v": 4, "setup": "Legends", "last_origin": "Trading Caravan", "battle_sisters": "Disabled",
+        "known_banned": ["asthmatic", "legend_heavy", "legend_lumbering"], "known_required": ["iron_jaw", "legend_heavy"],
+        "display_overrides": {"legend_heavy": "Very heavy"},
+        "criteria": {"banned": ["legend_heavy"], "required": ["legend_heavy"], "required_mode": "all",
+                     "stars_by_slot": {"*": {}, "1": {"hp": 2}}, "backgrounds_by_slot": {"1": ["background.legend_noble_ranged"]}}})
+    assert app.banned_known == ["asthmatic", "legend_lumbering"] and app.required_known == ["iron_jaw", "legend_lumbering"]
+    assert list(app.banned_vars) == ["asthmatic", "legend_lumbering"], "no trait shows two times"
+    assert app._display_for("legend_lumbering") == "Very heavy"
+    assert app.stars_vars[("1", "hp")].get() == "2"
+    (call,) = search_now(app, calls)
+    assert call["criteria"]["banned"] == call["criteria"]["required"] == ["legend_lumbering"]
+    assert call["criteria"]["backgrounds_by_slot"] == {"1": ["background.legend_arbalester"]}
+    assert call["mod_settings"] == RECRUIT20, "Battle Sisters is an option of Legends 19 only"
+    kept = saved_file(app)
+    assert kept["known_banned"] == ["asthmatic", "legend_lumbering"] and "battle_sisters" not in kept
+    assert kept["recruit_options"]["GenderEquality"] == "Disabled", "the player can go back to Legends 19"
+
+
+@pytest.mark.core
+def test_one_settings_file_serves_legends_19_and_20(install, restart, calls, monkeypatch):
+    install("19.4.22", SETTINGS19)
+    saved_mod_options(monkeypatch, {"GenderEquality": "Disabled", "Settlements": 22, "LandRatio": 55, "Water": 40})
+    app = restart({})
+    assert app.recruit_vars["GenderEquality"].get() == "Disabled" and app.map_option_vars["LandRatio"].get() == "55"
+    app.map_vars["ports"].set("3")
+    first = saved_file(app)
+    # the player updates Legends: other options, other saved Mod Options
+    install("20.0.9", SETTINGS20)
+    saved_mod_options(monkeypatch, {"FemaleGenderPercent": 100, "Settlements": 24, "WaterLevel": 60})
+    app = restart(first)
+    assert shown_options(app) == RECRUIT20_KEYS + MAP20_KEYS
+    assert app.map_option_vars["Settlements"].get() == "24" and app.map_option_vars["WaterLevel"].get() == "60"
+    (call,) = search_now(app, calls)
+    assert call["mod_settings"]["mod_legends:FemaleGenderPercent"] == 100
+    assert call["mod_settings"]["mod_legends:WaterLevel"] == 60 and call["mod_settings"]["mod_legends:Settlements"] == 24
+    assert not {"mod_legends:GenderEquality", "mod_legends:LandRatio", "mod_legends:Water"} & set(call["mod_settings"])
+    second = saved_file(app)
+    # and goes back
+    install("19.4.22", SETTINGS19)
+    saved_mod_options(monkeypatch, {"GenderEquality": "Disabled", "Settlements": 22, "LandRatio": 55, "Water": 40})
+    app = restart(second)
+    assert shown_options(app) == ["GenderEquality"] + MAP_OPTION_KEYS
+    (call,) = search_now(app, calls)
+    assert call["mod_settings"] == {
+        "mod_legends:GenderEquality": "Disabled", "mod_legends:LandRatio": 55, "mod_legends:Water": 40,
+        "mod_legends:Snowline": 85, "mod_legends:Settlements": 22, "mod_legends:Factions": 3,
+        "mod_legends:StackCitadels": False, "mod_legends:AllTradeLocations": False}
+    assert app.errors == []
+
+
+@pytest.mark.core
+def test_another_game_folder_reads_the_mod_options_of_its_legends(map_app, calls, monkeypatch):
+    """The saved Mod Options hold those of both generations: a folder with the other one shows its fields as saved."""
+    from tkinter import filedialog
+    from bbreroll import map_view
+    from bbreroll import offline_origins as O
+    from bbseed import gamedata
+    app = map_app
+    folder = app._game_folder
+    monkeypatch.setenv("BBSEED_GAME_DATA", "")
+    monkeypatch.delenv("BB_REROLL_SELFTEST", raising=False)
+    monkeypatch.setattr(filedialog, "askdirectory", lambda **k: "X:/Legends 20")
+    monkeypatch.setattr(gamedata, "as_data_dir", lambda chosen: Path(chosen) / "data")
+    monkeypatch.setattr(app, "_warn_old_mod", lambda: None)
+    saved_mod_options(monkeypatch, {"GenderEquality": "Disabled", "FemaleGenderPercent": 0, "Settlements": 24, "WaterLevel": 60})
+    try:
+        app._startup_saved_options()
+        assert app.recruit_vars["GenderEquality"].get() == "Disabled"
+        monkeypatch.setitem(O.FOUND, "legends_version", "20.0.9")
+        app._on_game_folder()
+        assert app.recruit_vars["FemaleGenderPercent"].get() == "0" and app.map_option_vars["WaterLevel"].get() == "60"
+        assert map_view.OPTIONS_DIFFER not in app.map_note_var.get()
+        app.map_option_vars["Settlements"].set("27")            # typed: it stays, and the Map view says so
+        app._on_game_folder()
+        assert app.map_option_vars["Settlements"].get() == "27" and map_view.OPTIONS_DIFFER in app.map_note_var.get()
+    finally:
+        app._game_folder = folder
+        monkeypatch.undo()
+        app._on_setup_change()
+
+
+@pytest.mark.edge
+def test_a_typed_map_option_stays_when_legends_is_updated(install, restart, monkeypatch):
+    from bbreroll import map_view
+    install("19.4.22", SETTINGS19)
+    saved_mod_options(monkeypatch, {"Settlements": 22})
+    app = restart({})
+    app.map_option_vars["Settlements"].set("27")
+    data = saved_file(app)
+    install("20.0.9", SETTINGS20)
+    saved_mod_options(monkeypatch, {"Settlements": 24, "WaterLevel": 60})
+    app = restart(data)
+    assert app.map_option_vars["Settlements"].get() == "27", "the player typed it"
+    assert map_view.OPTIONS_DIFFER in app.map_note_var.get()
+
+
+@pytest.mark.core
+def test_the_beggar_of_the_settings_file_is_the_beggar_of_legends_20(install, restart):
+    install("20.0.9")
+    app = restart({"v": 4, "setup": "Legends", "last_origin": "Original Beggar Challenge",
+                   "criteria": {"stars_by_slot": {"*": {}, "1": {"msk": 1}}, "banned": [], "required": []}})
+    assert app.origin_var.get() == "Beggar"
+    assert app.stars_vars[("1", "msk")].get() == "1", "the conditions of the origin come back with it"
+
+
+# ---- the options that change the brothers
+@pytest.mark.core
+def test_start_up_fills_the_recruit_options_from_the_saved_mod_options(install, restart, monkeypatch):
+    install("20.0.9", SETTINGS20)
+    saved_mod_options(monkeypatch, {"FemaleGenderPercent": 0, "GenderStatDifference": "Disabled (Cosmetic)"})
+    app = restart({})
+    assert {key: app.recruit_vars[key].get() for key in RECRUIT20_KEYS} == {
+        "FemaleGenderPercent": "0", "GenderStatDifference": "Disabled (Cosmetic)", "CommanderAvatarGender": "Random"}
+    assert "saved Mod Options" not in app.origin_info_var.get()
+
+
+@pytest.mark.core
+def test_the_origin_info_says_when_a_recruit_option_is_not_the_saved_one(install, restart, monkeypatch):
+    install("20.0.9", SETTINGS20)
+    saved_mod_options(monkeypatch, {"FemaleGenderPercent": 50})
+    app = restart({"recruit_options": {"FemaleGenderPercent": "10", "CommanderAvatarGender": "Male"}})
+    assert app.recruit_vars["FemaleGenderPercent"].get() == "10", "the player chose it: it stays"
+    line = mod_options.differ_line({"FemaleGenderPercent": "10", "GenderStatDifference": "Enabled", "CommanderAvatarGender": "Male"},
+                         {"FemaleGenderPercent": "50", "GenderStatDifference": "Enabled", "CommanderAvatarGender": "Random"},
+                         legends_options.recruit_options("20.0.9"))
+    assert "Player Female Character %: 50" in line and "Commander Avatar Gender: Random" in line
+    assert app.origin_info_var.get().count(line) == 1
+    app.recruit_vars["CommanderAvatarGender"].set("Random")
+    assert line not in app.origin_info_var.get()
+    assert app.origin_info_var.get().count("Player Female Character %: 50") == 1
+    app.origin_var.set("Lone Wolf")
+    app._on_origin_change("Lone Wolf")
+    assert app.origin_info_var.get().count("Player Female Character %: 50") == 1, "with every origin"
+    app.setup_var.set("Vanilla")
+    app._on_setup_change()
+    assert "saved Mod Options" not in app.origin_info_var.get(), "the base game has no Mod Options"
+    app.setup_var.set("Legends")
+    app._on_setup_change()
+    app.recruit_vars["FemaleGenderPercent"].set("50")
+    assert "saved Mod Options" not in app.origin_info_var.get()
+
+
+@pytest.mark.core
+def test_read_my_mod_options_fills_the_recruit_options_too(install, monkeypatch):
+    app = install("20.0.9", SETTINGS20)
+    saved_mod_options(monkeypatch, {"FemaleGenderPercent": 75, "WaterLevel": 45})
+    assert app._read_saved_options() is True
+    assert app.recruit_vars["FemaleGenderPercent"].get() == "75" and app.map_option_vars["WaterLevel"].get() == "45"
+    kept = saved_file(app)
+    assert kept["recruit_options_read"]["FemaleGenderPercent"] == "75" and kept["map_options_read"]["WaterLevel"] == "45"
+
+
+@pytest.mark.core
+def test_the_seed_post_of_legends_20_names_its_recruit_options(install):
+    app = install("20.0.9")
+    app._run = dict(RUN)
+    app._ev_ready((1, 1, {"legends_version": "20.0.9", "legends_build": "Blood and Coin", "game_version": "1.5.2.3",
+                          "recruit_options": {"FemaleGenderPercent": 60, "GenderStatDifference": "Enabled",
+                                              "CommanderAvatarGender": "Random"}, "mods": [], "map_options": {}}))
+    text = app._share_report(result(app, "0000000001"))
+    assert "Player Female Character %: 60" in text and "Commander Avatar Gender: Random" in text
+    assert "Battle Sisters" not in text
+
+
+# ---- traits, stars and the self-test
+@pytest.mark.edge
+def test_a_typed_trait_id_of_legends_19_is_the_trait_of_today(map_app, restart):
+    app = restart({"known_banned": ["asthmatic"], "known_required": []})
+    entry = ctk.CTkEntry(app)
+    try:
+        entry.insert(0, "legend_heavy")
+        app._add_custom_trait("banned", entry)
+        assert app.banned_known == ["asthmatic", "legend_lumbering"]
+        app.banned_vars["legend_lumbering"].set(False)
+        entry.insert(0, "legend_heavy")
+        app._add_custom_trait("banned", entry)
+        assert app.banned_known == ["asthmatic", "legend_lumbering"] and app.banned_vars["legend_lumbering"].get()
+    finally:
+        entry.destroy()
+
+
+@pytest.mark.edge
+def test_the_built_in_stars_are_those_of_the_installed_legends(install, calls, monkeypatch):
+    # used until the program has read the origins of the installed game
+    app = install("19.4.22")
+    assert ("2", "hp") not in app._locked_for("The Cabal", None)
+    app.origin_var.set("Risen Legion")
+    app._on_origin_change("Risen Legion")
+    app.stars_vars[("1", "hp")].set("3")
+    seen = asked(monkeypatch)
+    assert len(search_now(app, calls)) == 1 and seen == []
+    install("20.0.9")
+    assert app._locked_for("The Cabal", None)[("2", "hp")] == 2
+    app.stars_vars[("1", "hp")].set("3")
+    assert len(search_now(app, calls)) == 1 and [title for title, _message in seen] == ["Impossible conditions"], \
+        "Legends 20: its brothers get no stars"
+
+
+@pytest.mark.core
+def test_a_self_test_spec_sets_the_mod_options(install):
+    app = install("20.0.9")
+    app._set_spec_options({"recruit_options": {"FemaleGenderPercent": 40}, "map_options": {"WaterLevel": 55, "StackCitadels": True}})
+    assert app.recruit_vars["FemaleGenderPercent"].get() == "40"
+    assert app.recruit_vars["CommanderAvatarGender"].get() == "Random"
+    assert app.map_option_vars["WaterLevel"].get() == "55" and app.map_option_vars["StackCitadels"].get() == "Yes"
+    app._set_spec_options({})
+    assert app.recruit_vars["FemaleGenderPercent"].get() == "25" and app.map_option_vars["WaterLevel"].get() == "50"

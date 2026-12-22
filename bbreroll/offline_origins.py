@@ -4,10 +4,11 @@ Tkinter-free (unit-tested).
 """
 import os
 
-from bbseed.mapgen import DESERTERS_UNVERIFIED, verified_setup
+from bbseed import legends_options
+from bbseed.mapgen import DESERTERS_UNVERIFIED, VERIFIED_LEGENDS, verified_setup
 
-# GUI origin name -> scenario script under scripts/scenarios/world/
-# (the `m.Name` of each scenario, Legends 19.4.22)
+# GUI origin name -> scenario script under scripts/scenarios/world/, by its newest name (bbseed/legends_ids.py)
+# (the `m.Name` of each scenario, Legends 19.4.22 and 20.0.9)
 SCENARIO = {
     "A New Company": "early_access_scenario",
     "Anatomist": "anatomists_scenario",
@@ -25,6 +26,7 @@ SCENARIO = {
     "Trading Caravan": "trader_scenario",
     "Adventuring Party": "legends_party_scenario",
     "Assassin": "legends_assassin_scenario",
+    "Beggar": "legends_beggar_scenario",
     "Berserker": "legends_berserker_scenario",
     "Crusader": "legends_crusader_scenario",
     "Escaped Slaves": "legends_escaped_slaves_scenario",
@@ -34,21 +36,23 @@ SCENARIO = {
     "Noble": "legends_noble_scenario",
     "Nomad Tribe": "legends_nomad_scenario",
     "Original Beggar Challenge": "legends_beggar_scenario",
-    "Random Party": "legend_random_party_scenario",
-    "Random Solo": "legend_random_solo_scenario",
-    "Random Trio": "legend_random_3_scenario",
+    "Random Party": "legends_random_party_scenario",
+    "Random Solo": "legends_random_solo_scenario",
+    "Random Trio": "legends_random_3_scenario",
     "Ranger": "legends_rangers_scenario",
-    "Risen Legion": "legend_risen_legion_scenario",
+    "Risen Legion": "legends_risen_legion_scenario",
     "Scaling Beggar Challenge": "legends_scaling_beggar_scenario",
     "Seer": "legends_seer_scenario",
     "Sisterhood": "legends_sisterhood_scenario",
     "The Cabal": "legends_necro_scenario",
     "The Troupe": "legends_troupe_scenario",
 }
+# names that only one generation of Legends (legends_options.generation) has: Legends 20 has one beggar origin
+ONLY_IN = {"Original Beggar Challenge": 19, "Scaling Beggar Challenge": 19, "Beggar": 20}
 
 # (display name, brother count). None = no fixed count (Random Party rolls 4-6 bros per seed).
 # Display names + counts confirmed from mod_legends/hooks/scenarios/world/*.nut
-# and scripts/scenarios/world/legend*_scenario.nut (Legends 19.4.22).
+# and scripts/scenarios/world/legend*_scenario.nut (Legends 19.4.22, the same in 20.0.9).
 # Skipped: tutorial / random-origin picker / developer debug, and the 4 origins Legends
 # hard-disables (Build your own, Druid [Legacy], Horse Party, Mage — isValid() is false).
 ORIGINS = [
@@ -70,6 +74,7 @@ ORIGINS = [
     # Legends-added origins
     ("Adventuring Party",            6),
     ("Assassin",                     1),
+    ("Beggar",                       1),  # Legends 20
     ("Berserker",                    1),
     ("Crusader",                     1),
     ("Escaped Slaves",               5),  # requires Blazing Deserts DLC
@@ -78,13 +83,13 @@ ORIGINS = [
     ("Master Necromancer",           6),
     ("Noble",                        6),
     ("Nomad Tribe",                  5),
-    ("Original Beggar Challenge",    1),
+    ("Original Beggar Challenge",    1),  # Legends 19
     ("Random Party",              None),  # 4-6 bros, rolled per seed
     ("Random Solo",                  1),
     ("Random Trio",                  3),
     ("Ranger",                       2),
     ("Risen Legion",                 8),
-    ("Scaling Beggar Challenge",     1),
+    ("Scaling Beggar Challenge",     1),  # Legends 19
     ("Seer",                         1),
     ("Sisterhood",                   6),
     ("The Cabal",                    4),
@@ -110,8 +115,6 @@ FOUND = None        # bbseed.profiles.installed_summary(): data folder, game ver
 # roster sizes of the unmodded game where they differ from the Legends counts the GUI lists
 VANILLA_COUNTS = {"Davkul Cultists": 4}
 
-# Legends' Mod Option "Battle Sisters" (setting GenderEquality): it changes rosters. Default: Enabled.
-BATTLE_SISTERS = ("Disabled", "Enabled", "Enabled (Cosmetic)")
 
 
 def refresh():
@@ -170,6 +173,32 @@ def reroll_mod_warning():
             "Then start Battle Brothers again." % ", ".join(FOUND["reroll_mod"]))
 
 
+def legends_version(setup):
+    """The Legends version of a setup ("20.0.9"), as the installed files tell it. None without Legends, and when it is
+    not known."""
+    profile, legends = SETUPS.get(setup, (None, False))
+    if not legends:
+        return None
+    return (FOUND or {}).get("legends_version") if profile == "legends" else VERIFIED_LEGENDS     # else the pinned copy
+
+
+def map_options(setup):
+    """The Map Options (bbseed/legends_options.py) this setup has; () without Legends."""
+    return _options(setup, legends_options.map_options)
+
+
+def recruit_options(setup):
+    """The Mod Options that change the brothers on this setup; () without Legends."""
+    return _options(setup, legends_options.recruit_options)
+
+
+def _options(setup, choose):
+    profile, legends = SETUPS.get(setup, (None, False))
+    if not legends:
+        return ()
+    return choose(legends_version(setup), (FOUND or {}).get("legends_settings") if profile == "legends" else None)
+
+
 def is_legends_only(name):
     return SCENARIO[name].startswith(("legends_", "legend_"))
 
@@ -184,9 +213,9 @@ def verified_for_maps(setup):
     game = FOUND.get("game_version")
     if profile == "vanilla":
         return bool(verified_setup(game, None, [], FOUND.get("dlc_complete", False)))
-    from bbreroll.map_view import legends_version_from_files
-    mods = FOUND.get("mods") or []
-    return bool(verified_setup(game, legends_version_from_files(mods), mods, FOUND.get("dlc_complete", False)))
+    version = legends_version(setup)
+    return version is not None and bool(        # None would mean the base game there
+        verified_setup(game, version, FOUND.get("mods") or [], FOUND.get("dlc_complete", False)))
 
 
 DESERTERS = "deserters_scenario"
@@ -210,11 +239,22 @@ def not_offered(setup):
 
 
 def names_for(setup):
-    """Origin names offered for a game setup, in the GUI's order: the known origins, then any
-    the setup's own mods add (see add_extras)."""
+    """Origin names offered for a game setup, in the GUI's order: the known origins (of its
+    Legends version), then any the setup's own mods add (see add_extras)."""
     profile, legends = SETUPS.get(setup, (None, False))
-    known = [n for n in BUILT_IN if searchable(n, setup) and (legends or not is_legends_only(n))]
+    generation = legends_options.generation(legends_version(setup))
+    known = [n for n in BUILT_IN if searchable(n, setup) and (legends or not is_legends_only(n))
+             and ONLY_IN.get(n, generation) == generation]
     return known + EXTRAS.get(profile, [])
+
+
+def current_name(name, setup):
+    """The name this setup has for a saved origin name: the origin with the same script when only the other generation
+    of Legends has the name. Any other name comes back as it is."""
+    names = names_for(setup)
+    if name in names or name not in SCENARIO:
+        return name
+    return next((n for n in names if SCENARIO[n] == SCENARIO[name]), name)
 
 
 # The origin names above, before origins of other mods were added to SCENARIO.

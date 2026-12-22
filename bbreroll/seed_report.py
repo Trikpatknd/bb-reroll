@@ -3,7 +3,8 @@
 Pure / tkinter-free so it is unit-tested (tests/test_seed_report.py). The GUI
 calls build_seed_report() with the origin, a free-text description, the seed,
 report_info (what the search's game setup reported: Legends version and build
-name, the Battle Sisters setting) and the tool version for the footer.
+name, the Mod Options that change the brothers) and the tool version for the footer.
+Each option has the name of the game (bbseed/legends_options.py); Legends 19 and 20 have different ones.
 
 Map Options: the starting brothers are rolled from the seed text alone, after
 the map is made — they are the same whatever the Map Options are, so the post
@@ -15,23 +16,14 @@ adds a 'Map:' line and always lists the Map Options, because the map depends on 
 (the base game) has no Map Options: the post says so in one line instead.
 """
 
+from bbreroll import mod_options
 from bbreroll.criteria import STATS
 from bbreroll.map_conditions import DEFAULT_NORTH_BAND, map_line
+from bbseed import legends_options
 from bbseed.mapgen import FIRST_CAMPAIGN
 
 GITHUB_URL = "github.com/Trikpatknd/bb-reroll"
 
-# Order + in-game labels for the Map Options block, used when the caller passes them.
-_MAP_OPTION_LABELS = [
-    ("LandRatio", "Land Mass Ratio"),
-    ("Water", "Water"),
-    ("Snowline", "Snowline"),
-    ("Settlements", "Settlements"),
-    ("Factions", "Factions"),
-    ("StackCitadels", "Decked Out Citadels"),
-    ("AllTradeLocations", "All trade buildings available"),
-]
-_BOOLEAN_KEYS = {"StackCitadels", "AllTradeLocations"}
 _UNKNOWN = "(unknown)"
 _ANY_MAP = "Map Options: any. They change the map, not the starting brothers."
 _NO_MAP_OPTIONS = "Map Options: none. The base game has no Map Options."     # report_info "legends" False
@@ -42,8 +34,12 @@ _DESERTERS = "Deserters"
 _FIRST_CAMPAIGN = FIRST_CAMPAIGN
 
 
-def _yes_no(raw) -> str:
-    return "Yes" if str(raw).strip().lower() in ("true", "1", "yes", "on") else "No"
+def _option_lines(options, reported, of_version=()) -> list:
+    """'Settlements: 24' for each option the run reported; one of the Legends version that it did not report is
+    unknown."""
+    return ["%s: %s" % (option.label, _UNKNOWN if reported.get(option.key) is None
+                        else mod_options.text(reported[option.key]))
+            for option in options if option.key in reported or option in of_version]
 
 
 def _version_line(report_info: dict) -> str:
@@ -95,6 +91,7 @@ def build_seed_report(origin, description, seed, report_info, tool_version, rost
     not_exact: the lines that say how a closest seed differs from the conditions (bbreroll/near_view.py); the post says
     that it is not an exact match. None: an exact match."""
     report_info = report_info or {}
+    version = report_info.get("version")
     map_options = report_info.get("map_options") or {}
 
     lines = [
@@ -109,7 +106,9 @@ def build_seed_report(origin, description, seed, report_info, tool_version, rost
     ]
     if not_exact is not None:
         lines += ["Not an exact match. The differences from the conditions:"] + list(not_exact)
-    lines.append(f"Battle sisters: {report_info.get('battle_sisters') or _UNKNOWN}")
+    if report_info.get("legends") is not False:     # the base game has no Mod Options
+        lines += _option_lines(legends_options.RECRUIT_OPTIONS, report_info.get("recruit_options") or {},
+                               legends_options.recruit_options(version))
     if "mods" in report_info:       # a seed is only valid for the same game and mod versions
         lines.append(f"Game version: {report_info.get('game_version') or _UNKNOWN}")
         lines.append(f"Mods: {_mods_text(report_info['mods'])}")
@@ -125,13 +124,9 @@ def build_seed_report(origin, description, seed, report_info, tool_version, rost
     if map_matters and report_info.get("legends") is False:     # the base game: no Map Options to list
         lines.append(_NO_MAP_OPTIONS)
     elif map_options or map_matters:
-        lines.append("Map Options:")
-        for key, label in _MAP_OPTION_LABELS:
-            if key in map_options and not (map_matters and map_options[key] is None):
-                raw = map_options[key]
-                lines.append(f"{label}: {_yes_no(raw) if key in _BOOLEAN_KEYS else raw}")
-            elif map_matters:      # the map depends on every option: say which one is not known
-                lines.append(f"{label}: {_UNKNOWN}")
+        lines.append("Map Options:")        # the map depends on every option: say which one is not known
+        lines += _option_lines(legends_options.MAP_OPTIONS, map_options,
+                               legends_options.map_options(version) if map_matters else ())
     else:
         lines.append(_ANY_MAP)
     if deserters and report_info.get("legends") is not False:

@@ -1,32 +1,30 @@
-"""The GUI's Map view without tkinter: the fields and their texts, the checks that turn what the player typed or read
-from the saved Mod Options into map conditions and Legends Map Options, the values the settings file keeps, and the
-small rules the window needs (when the view is closed, when the game version is not the verified one, when the odds
-estimate may show, how big the picture is).
+"""The GUI's Map view without tkinter: the fields of the conditions and their texts, the checks that turn what the
+player typed into map conditions and Map Options, the values the settings file keeps, and the small rules the window
+needs (when the view is closed, when the game version is not the verified one, when the odds estimate may show, how big
+the picture is).
 Unit-tested (tests/test_map_view.py).
 
 Fields (all text, as the player typed them):
     conditions: {"ports", "ports_south", "ports_north", "north_band", and one per town type (map_conditions.TOWN_TYPES)}
                 "0" = no condition; the band is a percent (1..99, default 33)
-    options:    the seven Legends Map Options {"LandRatio", "Water", "Snowline", "Settlements", "Factions",
-                "StackCitadels", "AllTradeLocations"}; the last two are "Yes" / "No"
-The conditions go to the search as criteria["map"]; the options go to it as mod_settings["mod_legends:<Key>"]
-(mod_settings()) and into map_conditions.problems(). They matter only when a map condition is set: they never change
-the brothers, so a search without map conditions sends none. The one exception is Deserters: its brothers are made on
-the map, so a Deserters search always sends them (run_options()).
-The base game (setup "Vanilla", every DLC, no mod) has the conditions only: it has no Map Options, so
-build(vanilla=True) reads none and mod_settings(options, "Vanilla") sends none.
+    options:    the Map Options of the installed Legends (bbreroll/mod_options.py, bbseed/legends_options.py)
+The conditions go to the search as criteria["map"]; the options go to it as mod_settings (mod_options.mod_settings) and
+into map_conditions.problems(). They matter only when a map condition is set: they never change the brothers, so a
+search without map conditions sends none. The one exception is Deserters: its brothers are made on the map, so a
+Deserters search always sends them.
+The base game (setup "Vanilla", every DLC, no mod) has the conditions only: its tuple of Map Options is ().
 """
-import re
-
-from bbreroll.map_conditions import MAP_OPTION_DEFAULTS, TOWN_TYPES
-from bbseed import mapdraw
+from bbreroll import mod_options
+from bbreroll.map_conditions import TOWN_TYPES
+from bbseed import legends_options, mapdraw
 from bbseed.mapgen import (DEFAULT_NORTH_BAND, FIRST_CAMPAIGN, NOT_VERIFIED, VERIFIED_GAME,  # noqa: F401
                            VERIFIED_LEGENDS, verified_setup)
 
 # One map with the default Map Options: mean 23.9 s with Legends, 21.9 s with the base game (Python 3.15, 8 workers,
 # 80 seeds, 2026-11-02). A low Land Mass Ratio with a high Water value makes the generator reject far more land / sea attempts: one
 # seed's map took 149 attempts and 352 s at Land Mass Ratio 45 with Water 42 (final review M1). There is no attempt
-# cap; the texts say so.
+# cap; the texts say so. Legends 20.0.9 needs the same time as 19.4.22 (side by side on 2026-12-22, 300 and 80 maps:
+# 30.0 s and 29.2 s with 17 workers); with Water 65, its maximum, 20 maps took 86 s on average and up to 230 s.
 MAP_SECONDS = 25
 MIN_MAPS = 30               # maps built before the "about 1 in N" estimate shows
 # Deserters: one whole map run on through the start (onSpawnPlayer) per seed: mean 24.4 s with Legends, 21.9 s with
@@ -51,26 +49,20 @@ def town_tip(label):
     """The tooltip of a town field: 'The minimum number of strongholds on the map.'"""
     return "The minimum number of %s on the map." % label.lower()
 
-# The Map Options page of Legends (mod_legends/register/modsettings.nut:16-25): the game's labels and ranges.
-OPTION_LABELS = {"LandRatio": "Land Mass Ratio", "Water": "Water", "Snowline": "Snowline", "Settlements": "Settlements",
-                 "Factions": "Factions", "StackCitadels": "Decked Out Citadels",
-                 "AllTradeLocations": "All trade buildings available"}
-OPTION_RANGES = {"LandRatio": (45, 70), "Water": (28, 42), "Snowline": (75, 95), "Settlements": (19, 27),
-                 "Factions": (2, 6)}
-YES_NO_OPTIONS = ("StackCitadels", "AllTradeLocations")
-YES, NO = "Yes", "No"
 
 # ------------------------------------------------------------------ texts (simplified writing rules)
 WAIT = "Each map takes about %d seconds with the default Map Options." % MAP_SECONDS
 WAIT_BASE = "Each map takes about %d seconds." % MAP_SECONDS      # the base game has no Map Options
 CHECK_BUILDING = "Building the map."      # no event comes until it is built
-SLOW_OPTIONS = "A low Land Mass Ratio with a high Water value can make one map take many minutes."
+# for each generation of Legends (legends_options.generation): the Map Options that make a map slow, and their page
+SLOW_OPTIONS = {19: "A low Land Mass Ratio with a high Water value can make one map take many minutes.",
+                20: "A high Water value can make one map take several minutes."}
+OPTIONS_PAGE = {19: "Map Options", 20: "Campaign Options"}
 HELP = ("Set the minimum number of ports and towns. A port lets you travel by ship. North band: the top part of the "
         "map, in percent. Each map takes about %d seconds with the default Map Options. Set brother conditions too, "
         "if you can. %s\n"
         "The map depends on the Map Options of the game. The program reads them from your saved Mod Options "
-        "(Legends Mod, page Map Options). The Map Options do not change the brothers."
-        % (MAP_SECONDS, SLOW_OPTIONS))
+        "(Legends Mod, page %s). The Map Options do not change the brothers.")
 HELP_BASE = ("Set the minimum number of ports and towns. A port lets you travel by ship. North band: the top part of "
              "the map, in percent. Each map takes about %d seconds. Set brother conditions too, if you can.\n"
              "The base game has no Map Options. Its map depends on the DLCs, so map conditions need all DLCs. "
@@ -99,9 +91,13 @@ DESERTERS_NEEDS_MAPS = "Deserters need the world map. "
 SETUP_KINDS = ("Legends", "Vanilla", "Modded")
 
 
-def help_text(setup):
-    """The Map view's help: Legends' names the Map Options; the base game's names the DLCs its map depends on."""
-    return HELP if setup == "Legends" else HELP_BASE
+def help_text(setup, legends=None):
+    """The Map view's help: Legends' names the Map Options (legends = its version); the base game's names the DLCs its
+    map depends on."""
+    if setup != "Legends":
+        return HELP_BASE
+    generation = legends_options.generation(legends)
+    return HELP % (MAP_SECONDS, SLOW_OPTIONS[generation], OPTIONS_PAGE[generation])
 
 
 def wait_text(setup):
@@ -143,16 +139,6 @@ def deserters_wait_note(odds, workers):
             "The estimate of the odds shows after %d seeds. Seeds tested: %d." % (DESERTERS_SECONDS, MIN_MAPS, seeds))
 
 
-def run_options(options, setup):
-    """(the Map Options as numbers and booleans, errors) for a search whose brothers depend on the map (Deserters),
-    from the fields' texts. They are always sent then, with or without a map condition. The base game and any other
-    setup have none: ({}, [])."""
-    if setup != "Legends":
-        return {}, []
-    parsed, errors = _parsed_options(options)
-    return (None, errors) if errors else (parsed, [])
-
-
 def default_conditions():
     """Every condition field with no condition (the band with its default)."""
     out = {key: "0" for key in CONDITION_LABELS}
@@ -161,59 +147,26 @@ def default_conditions():
     return out
 
 
-def default_options():
-    """The Map Options with Legends' defaults, as text, in the order of the game's page."""
-    return {key: (NO if key in YES_NO_OPTIONS else str(MAP_OPTION_DEFAULTS[key])) for key in OPTION_LABELS}
-
-
 # ------------------------------------------------------------------ what the player typed
-def _whole(text):
-    """The whole number in `text` (spaces around it are ignored), or None when it is not one."""
-    text = str(text if text is not None else "").strip()
-    return int(text) if re.fullmatch(r"[0-9]+", text) else None
-
-
-def _parsed_options(options):
-    """(the seven Map Options as numbers and booleans, errors) from their texts, against the game's ranges."""
-    parsed, errors = {}, []
-    for key, label in OPTION_LABELS.items():
-        text = str((options or {}).get(key, "")).strip()
-        if key in YES_NO_OPTIONS:
-            if text in (YES, NO):
-                parsed[key] = text == YES
-            else:
-                errors.append("%s must be %s or %s." % (label, YES, NO))
-            continue
-        low, high = OPTION_RANGES[key]
-        n = _whole(text)
-        if n is not None and low <= n <= high:
-            parsed[key] = n
-        else:
-            errors.append("%s must be a whole number from %d to %d." % (label, low, high))
-    return parsed, errors
-
-
-def build(conditions, options, vanilla=False):
-    """(map criteria, Map Options, errors) from the fields.
+def build(conditions, option_texts, options):
+    """(map criteria, values of the Map Options, errors) from the fields. options: the Map Options of the installed
+    Legends, () for the base game (it has none: {} and no errors for them).
 
     No map condition set (and no error): (None, None, []) - the search then has no map and sends no Map Options.
     Otherwise criteria are in the shape bbseed.search.normalize_map takes as it is: every count a number, the band
-    a number from 1 to 99 (blank = the default), "towns" with the town types above 0. The options are the seven
-    values as numbers and booleans for map_conditions.problems() and mod_settings(); they are checked against the
-    game's ranges only now, because without a map condition they are not used.
-    vanilla=True (the base game, which has no Map Options): the options are not read or checked, and the second value
-    is {}; the errors are the conditions' only.
+    a number from 1 to 99 (blank = the default), "towns" with the town types above 0. The Map Options are checked
+    against the game's ranges only now, because without a map condition they are not used.
     Errors (texts for the player, in the order of the fields): then criteria and options are None."""
     counts, bad = {}, {}
     for key in list(COUNT_KEYS) + list(TOWN_LABELS):
         text = str(conditions.get(key) if conditions.get(key) is not None else "").strip()
-        n = 0 if text == "" else _whole(text)
+        n = 0 if text == "" else mod_options.whole(text)
         if n is None:
             bad[key] = "%s must be a whole number of 0 or more." % (CONDITION_LABELS.get(key) or TOWN_LABELS[key])
         else:
             counts[key] = n
     band_text = str(conditions.get("north_band") if conditions.get("north_band") is not None else "").strip()
-    band = DEFAULT_NORTH_BAND if band_text == "" else _whole(band_text)
+    band = DEFAULT_NORTH_BAND if band_text == "" else mod_options.whole(band_text)
     band_ok = band is not None and 1 <= band <= 99
     if not bad and not any(counts.values()):
         return None, None, []
@@ -221,7 +174,7 @@ def build(conditions, options, vanilla=False):
     if not band_ok:
         errors.append("%s must be a whole number from 1 to 99." % CONDITION_LABELS["north_band"])
     errors += [bad[key] for key in TOWN_LABELS if key in bad]
-    parsed, option_errors = ({}, []) if vanilla else _parsed_options(options)
+    parsed, option_errors = mod_options.values(option_texts, options)
     errors += option_errors
     if errors:
         return None, None, errors
@@ -231,108 +184,27 @@ def build(conditions, options, vanilla=False):
     return criteria, parsed, []
 
 
-def default_option_values():
-    """The Legends defaults as build() gives them: numbers and booleans."""
-    return {key: (MAP_OPTION_DEFAULTS[key] if key not in YES_NO_OPTIONS else bool(MAP_OPTION_DEFAULTS[key]))
-            for key in OPTION_LABELS}
-
-
-def fields_from_spec(map_criteria, options):
-    """(conditions, options) as field texts from a self-test spec: "map" holds map conditions in the shape the search
-    takes ({"ports": 3, "towns": {"city_state": 2}}), "map_options" holds numbers and booleans. What the spec leaves
-    out has its default."""
-    conditions, texts = default_conditions(), default_options()
+def conditions_from_spec(map_criteria):
+    """The conditions as field texts from the "map" of a self-test spec, in the shape the search takes
+    ({"ports": 3, "towns": {"city_state": 2}}). What the spec leaves out has its default."""
+    conditions = default_conditions()
     for key, value in (map_criteria or {}).items():
         if key == "towns":
             for town, n in value.items():
                 conditions[town] = str(n)
         else:
             conditions[key] = str(value)
-    for key, value in (options or {}).items():
-        texts[key] = (YES if value else NO) if key in YES_NO_OPTIONS else str(value)
-    return conditions, texts
-
-
-def mod_settings(options, setup="Legends"):
-    """The Map Options as the search takes them: exactly the seven keys, "mod_legends:<Key>". The base game
-    (setup "Vanilla") has no Map Options: {} for it, and for any setup but Legends."""
-    if setup != "Legends":
-        return {}
-    return {"mod_legends:" + key: value for key, value in options.items()}
+    return conditions
 
 
 # ------------------------------------------------------------------ the settings file
-def to_settings(conditions, options, read=None):
-    """The dicts the settings file keeps for the Map view (the text as typed). With `read` (the Map Options read from
-    the saved Mod Options) also "map_options_read", in the same text shape."""
-    out = {"map": {key: str(conditions.get(key, "")) for key in default_conditions()},
-           "map_options": {key: str(options.get(key, "")) for key in default_options()}}
-    if read is not None:
-        out["map_options_read"] = {key: _as_text(read.get(key, ""), key) for key in default_options()}
-    return out
-
-
-def _as_text(value, key):
-    """A value as the settings file keeps it: text, a bool of a yes/no field as YES / NO."""
-    if isinstance(value, bool) and key in YES_NO_OPTIONS:
-        return YES if value else NO
-    return str(value)
-
-
-def _saved_text(value, default, yes_no):
-    if isinstance(value, bool):
-        return (YES if value else NO) if yes_no else default
-    if isinstance(value, int):
-        return default if yes_no else str(value)
-    if isinstance(value, str):
-        return value if not yes_no or value in (YES, NO) else default
-    return default
-
-
 def from_settings(data):
-    """(conditions, options) from a settings file; what is missing or damaged has its default (a file from before
-    the Map view has none)."""
-    data = data if isinstance(data, dict) else {}
-    out = []
-    for key, defaults in (("map", default_conditions()), ("map_options", default_options())):
-        saved = data.get(key) if isinstance(data.get(key), dict) else {}
-        out.append({name: _saved_text(saved.get(name), default, name in YES_NO_OPTIONS)
-                    for name, default in defaults.items()})
-    return out[0], out[1]
-
-
-def saved_option_texts(read):
-    """The seven Map Options as field texts, in default_options()' order, from the Mod Options read from the saved file
-    (msu_settings.read_map_options). A missing key or a value of the wrong kind has the default text; None when
-    nothing was read."""
-    if read is None:
-        return None
-    out = {}
-    for key, default in default_options().items():
-        value = read.get(key)
-        if key in YES_NO_OPTIONS:
-            out[key] = (YES if value else NO) if isinstance(value, bool) else default
-        else:
-            numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
-            out[key] = str(value) if numeric else default
-    return out
-
-
-def fill_at_startup(settings, current, saved):
-    """May start-up fill the fields with the saved Mod Options? Only when they were read (saved is not None) and either
-    the settings file has no Map Options yet, or it still holds the values the program last read ("map_options_read"),
-    or it has no valid "map_options_read" (missing, or not a dict) and the fields hold Legends' defaults: the player
-    never typed a Map Option. Fields the player changed keep their values. Never raises: settings may be any dict from
-    JSON, damaged or not."""
-    data = settings if isinstance(settings, dict) else {}
-    if saved is None:
-        return False
-    if "map_options" not in data:
-        return True
-    marker = data.get("map_options_read")
-    if isinstance(marker, dict):
-        return current == marker
-    return current == default_options()
+    """The conditions from a settings file ("map": the texts as typed); what is missing or damaged has its default (a
+    file from before the Map view has none)."""
+    saved = data.get("map")
+    saved = saved if isinstance(saved, dict) else {}
+    return {key: str(saved[key]) if isinstance(saved.get(key), (str, int)) and not isinstance(saved[key], bool) else default
+            for key, default in default_conditions().items()}
 
 
 # ------------------------------------------------------------------ the game version and the view's state
@@ -362,16 +234,6 @@ def start_line(summary, info):
     if not (summary or {}).get("start") or not result_verified(info):
         return ""
     return FIRST_CAMPAIGN if (info or {}).get("legends") else ""
-
-
-def legends_version_from_files(mod_files):
-    """The Legends version in the name of its mod zip (mod_legends-19.4.22.zip), or None. The zip of Legends'
-    assets (mod_legends-assets-19.4.3.zip) is not it."""
-    for name in mod_files or ():
-        found = re.match(r"mod_legends[-_ ]v?([0-9]+(?:\.[0-9]+)+)", name, re.IGNORECASE)
-        if found:
-            return found.group(1)
-    return None
 
 
 def view_state(setup, off, dlc_complete):

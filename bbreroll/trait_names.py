@@ -2,8 +2,10 @@
 
 Source: live extraction of mod_legends-19.3.24, re-checked against 19.4.22 trait_defs.nut
 (scripts/skills/traits/*_trait.nut and mod_legends/hooks/skills/traits/*.nut). The game's
-skill IDs look like `trait.legend_heavy`; the search and the GUI use them without the
+skill IDs look like `trait.legend_lumbering`; the search and the GUI use them without the
 `trait.` prefix and look them up here to get the player-facing label (e.g. "Lumbering").
+The IDs are those of Legends 20; bbseed/legends_ids.py has the older ones of Legends 19
+(for example `legend_heavy`), and the program translates them.
 
 Vanilla traits typically have a display name equal to their ID titlecased;
 Legends adds renamed and net-new traits. Anything not in this map falls back
@@ -75,12 +77,12 @@ TRAIT_NAMES: dict[str, str] = {
     "legend_cannibalistic":   "Cannibalistic",
     "legend_deathly_spectre": "Deathly Spectre",
     "legend_double_tongued":  "Double Tongued",
-    "legend_fear_dark":       "Nyctophobia",
+    "legend_nyctophobia":       "Nyctophobia",
     "legend_fear_nobles":     "Fear of Nobles",
     "legend_fleshless":       "Fleshless",
-    "legend_heavy":           "Lumbering",
+    "legend_lumbering":           "Lumbering",
     "legend_predictable":     "Predictable",
-    "legend_rotten_flesh":    "Rotting Flesh",
+    "legend_rotting_flesh":    "Rotting Flesh",
     "legend_slack":           "Slack",
     "legend_withering_aura":  "Withering Aura",
 
@@ -89,10 +91,10 @@ TRAIT_NAMES: dict[str, str] = {
     "legend_ambitious":       "Ambitious",
     "legend_arena_champion":  "Arena Champion",
     "legend_arena_invictus":  "Invictus",
-    "legend_beastslayers":    "Natural Order",
-    "legend_gift_of_people":  "Charming",
+    "legend_natural_order":    "Natural Order",
+    "legend_charming":  "Charming",
     "legend_martial":         "Martial",
-    "legend_natural":         "Talented",
+    "legend_talented":         "Talented",
     "legend_pragmatic":       "Pragmatic",
     "legend_seductive":       "Seductive",
     "legend_steady_hands":    "Steady Hands",
@@ -100,8 +102,8 @@ TRAIT_NAMES: dict[str, str] = {
     "legend_unpredictable":   "Unpredictable",
 
     # Combat-acquired (Legends)
-    "noble_killer":           "Noble Killer",
-    "undead_killer":          "Undead Killer",
+    "legend_noble_killer":           "Noble Killer",
+    "legend_undead_killer":          "Undead Killer",
     "hate_beasts":            "Hate Beasts",
     "hate_greenskins":        "Hate Greenskins",
     "hate_undead":            "Hate Undead",
@@ -115,11 +117,11 @@ TRAIT_NAMES: dict[str, str] = {
     "cultist_fanatic":                 "Cultist Fanatic",
     "cultist_prophet":                 "Cultist Prophet",
     "cultist_zealot":                  "Cultist Zealot",
-    "legend_intensive_training_trait": "Intensive Training",
-    "legend_lw_relationship":          "Lone Wolf Relationship",
-    "legend_brothers_in_chains":       "United in Chains",
+    "legend_intensive_training": "Intensive Training",
+    "legend_lone_wolf_relationship":          "Lone Wolf Relationship",
+    "legend_united_in_chains":       "United in Chains",
     "legend_appetite_donkey":          "Appetite of a Donkey",
-    "legend_inquisition_disciple":     "Disciple of the Inquisition",
+    "legend_disciple_of_the_inquisition":     "Disciple of the Inquisition",
     "legend_horse":                    "Horse",
     "legend_necromancer":              "Necromancer",
     "legend_nomad":                    "Nomad",

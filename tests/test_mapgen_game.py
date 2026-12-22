@@ -261,20 +261,9 @@ def test_map_limits_follow_the_games_settlement_lists(legends_lab, town_maps):
     the flags the scripts gave the towns of the cached whole maps (no map is built here, ruling N), and no cached
     map may have more of anything than limits() allows."""
     from bbreroll import map_conditions as M
-    from bbseed.lab import big_stack
     from bbseed.mapgen import TOWN_TYPE_KEYS, counts
-    from bbseed.sq.runtime import f32
-    eng = legends_lab.lab.eng
-    lists = big_stack(lambda: eng.vm.compile(_SETTLEMENT_LISTS, "test_settlement_lists").invoke(eng.root, ()))
-    game = [(f32(l.get("ratio")), tuple(tuple(int(v) for v in s) for s in l.get("sizes"))) for l in lists]
-    assert game == [(f32(ratio), sizes) for _kind, ratio, sizes in M.LEGENDS_LISTS]
-    kind_of = {}
-    for (kind, _r, _s), l in zip(M.LEGENDS_LISTS, lists):
-        for script in l.get("scripts"):
-            name = script.rsplit("/", 1)[-1]
-            assert kind_of.setdefault(name, kind) == kind, name      # a script in two lists is of one kind
-    assert legends_lab.get_mod_setting("mod_legends", "Settlements") == M.MAP_OPTION_DEFAULTS["Settlements"]
-    lim = M.limits(None)
+    kind_of = _kinds_of_the_lists(legends_lab)
+    lim = M.limits(None, legends="19.4.22")
     for seed in TOWN_SEEDS:
         m = town_maps.maps[seed]["map"]
         assert len(m["towns"]) <= lim["ports"]
@@ -286,20 +275,104 @@ def test_map_limits_follow_the_games_settlement_lists(legends_lab, town_maps):
             assert all(c[k] <= lim[k] for k in M.PORT_KEYS), (seed, band, c)
             assert all(c["towns"][k] <= lim["towns"][k] for k in TOWN_TYPE_KEYS), (seed, band, c)
             criteria = dict({k: c[k] for k in M.PORT_KEYS}, north_band=band, towns=c["towns"])
-            assert M.problems(criteria) == [], (seed, band, c)
+            assert M.problems(criteria, legends="19.4.22") == [], (seed, band, c)
+
+
+def _kinds_of_the_lists(lab):
+    """{town script: its kind}; LEGENDS_LISTS must equal the lists of this lab's game."""
+    from bbreroll import map_conditions as M
+    from bbseed.lab import big_stack
+    from bbseed.sq.runtime import f32
+    eng = lab.lab.eng
+    lists = big_stack(lambda: eng.vm.compile(_SETTLEMENT_LISTS, "test_settlement_lists").invoke(eng.root, ()))
+    game = [(f32(l.get("ratio")), tuple(tuple(int(v) for v in s) for s in l.get("sizes"))) for l in lists]
+    assert game == [(f32(ratio), sizes) for _kind, ratio, sizes in M.LEGENDS_LISTS]
+    kind_of = {}
+    for (kind, _r, _s), l in zip(M.LEGENDS_LISTS, lists):
+        for script in l.get("scripts"):
+            name = script.rsplit("/", 1)[-1]
+            assert kind_of.setdefault(name, kind) == kind, name      # a script in two lists is of one kind
+    return kind_of
+
+
+# The game's own buildSettlements with addSettlement replaced by a counter: how many towns of each list and size one map
+# asks for. No map is built. vargv: Settlements, Factions, runs (one seed each).
+_ASKED_FOR = """
+local mod = ::Legends.Mod.ModSettings, lists = ::Const.World.Settlements.LegendsWorldMaster, out = [];
+local before = [mod.getSetting("Settlements").getValue(), mod.getSetting("Factions").getValue()];
+mod.getSetting("Settlements").set(vargv[0]);
+mod.getSetting("Factions").set(vargv[1]);
+local generator = ::MapGen.get("world.worldmap_generator");
+for (local n = 0; n < vargv[2]; n++)
+{
+    ::Math.seedRandomString("" + vargv[0] + vargv[1] + n);
+    local calls = [];
+    generator.addSettlement <- function (_rect, _isLeft, _types, _size, _tiles, ...)
+    {
+        foreach (i, l in lists) if (l.Types == _types) { calls.push([i, _size]); break; }
+        _tiles.push(1);
+        return _tiles;
+    };
+    generator.buildSettlements({ X = 0, Y = 0, W = 140, H = 170 });
+    delete generator.addSettlement;
+    out.push(calls);
+}
+mod.getSetting("Settlements").set(before[0]);
+mod.getSetting("Factions").set(before[1]);
+return out;
+"""
+
+
+def _splits_like_the_game(lab, version):
+    """The splits of the settlements over the lists (map_conditions._splits) are the ones the game's code makes, and it
+    never asks for more towns of a type than limits() allows, for every value of Settlements and Factions."""
+    from collections import Counter
+
+    from bbreroll import map_conditions as M
+    from bbseed.lab import big_stack
+    from bbseed.mapgen import TOWN_TYPE_KEYS
+    eng = lab.lab.eng
+    ask = eng.vm.compile(_ASKED_FOR, "test_asked_for")
+    kinds = [kind for kind, _ratio, _sizes in M.LEGENDS_LISTS]
+    for settlements in range(19, 28):
+        for factions in range(2, 7):
+            options = {"Settlements": settlements, "Factions": factions}
+            runs = big_stack(lambda: ask.invoke(eng.root, (settlements, factions, 150)))
+            lists = {tuple(Counter(int(i) for i, _size in calls)[i] for i in range(len(kinds))) for calls in runs}
+            plans = {tuple(sum(mins.values()) + extra for _k, mins, extra, _p in M._placements(numbers))
+                     for numbers in M._splits(options, version)}
+            assert lists == plans, options
+            lim = M.limits(options, legends=version)
+            assert {len(calls) for calls in runs} == {lim["ports"]}, options
+            for calls in runs:
+                towns = Counter("size%d" % size if kinds[int(i)] == "civil" else kinds[int(i)] for i, size in calls)
+                assert all(towns[key] <= lim["towns"][key] for key in TOWN_TYPE_KEYS), (options, towns)
+                assert M.problems({"towns": dict(towns)}, options, legends=version) == [], (options, towns)
+
+
+@pytest.mark.core
+@pytest.mark.slow
+def test_legends_19_splits_the_settlements_as_the_limits_say(legends_lab):
+    _splits_like_the_game(legends_lab, "19.4.22")
+
+
+@pytest.mark.core
+@pytest.mark.slow
+def test_legends_20_splits_the_settlements_as_the_limits_say(legends20_lab):
+    _kinds_of_the_lists(legends20_lab)
+    _splits_like_the_game(legends20_lab, "20.0.9")
 
 
 @pytest.mark.core
 def test_info_reports_the_map_options_at_legends_defaults(legends_lab):
-    """Lab.info()["map_options"] (map-search Task 10) is what the seed post prints as the Map Options: the seven
-    settings of Legends' Map Options page, read from MSU. A lab with default settings reports Legends' defaults, as
-    plain ints and bools (they go between processes and into JSON). No map is built here."""
-    from bbreroll import map_conditions as M
-    from bbseed.lab import MAP_OPTION_KEYS
+    """Lab.info()["map_options"] (map-search Task 10) is what the seed post prints as the Map Options: the settings of
+    Legends' page, read from MSU. A lab with default settings reports Legends' defaults, as plain ints and bools (they
+    go between processes and into JSON). No map is built here."""
+    from bbseed import legends_options
     options = legends_lab.info()["map_options"]
-    assert tuple(options) == MAP_OPTION_KEYS
-    assert options == M.MAP_OPTION_DEFAULTS
-    for key, default in M.MAP_OPTION_DEFAULTS.items():
+    defaults = legends_options.defaults(legends_options.map_options("19.4.22"))
+    assert list(options.items()) == list(defaults.items())
+    for key, default in defaults.items():
         assert type(options[key]) is type(default), (key, options[key])
 
 

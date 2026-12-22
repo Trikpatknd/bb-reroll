@@ -49,6 +49,16 @@ def test_partial_origin_rolled_slot_skipped():
     assert all(slot != 1 for slot, *_ in c)   # rolled slot never conflicts
 
 
+@pytest.mark.edge
+def test_the_stars_are_those_of_the_legends_version():
+    """The brothers of the Risen Legion get no stars at all on Legends 20."""
+    assert ohs.conflicts("Risen Legion", {"2": {"msk": 1}}, "19.4.22") == []
+    assert ohs.conflicts("Risen Legion", {"2": {"msk": 1, "hp": 0}}, "20.0.9") == [(2, "msk", 1, 0)]
+    assert ohs.conflicts("The Cabal", {"2": {"hp": 2}}, "20.0.9") == []
+    assert ohs.conflicts("The Cabal", {"2": {"mdf": 2}}, "20.0.9") == [(2, "mdf", 2, 1)]
+    assert ohs.conflicts("The Cabal", {"2": {"mdf": 2}}, "19.4.22") == []
+
+
 @pytest.mark.dirty
 def test_unknown_origin_no_conflict():
     assert ohs.conflicts("Nonexistent Origin", {"*": {"msk": 3}}) == []
