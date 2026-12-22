@@ -27,7 +27,7 @@ class Option(NamedTuple):
     low: int = None         # NUMBER: the slider of the game goes from low to high in steps
     high: int = None
     step: int = None
-    choices: tuple = ()     # CHOICE: the texts; the game takes the first one for a saved text it does not know
+    choices: tuple = ()     # CHOICE: the texts
     since: int = OLDEST     # the first and the last generation (see generation()) with this option
     until: int = NEWEST
 

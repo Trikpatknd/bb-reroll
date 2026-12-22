@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from bbreroll import mod_options
 from bbseed import legends_options
 from bbseed import msu_settings as M
 
@@ -97,11 +98,16 @@ def test_a_value_of_another_kind_is_left_out(tmp_path):
 
 
 @pytest.mark.dirty
-def test_an_unknown_choice_is_the_first_one_as_in_the_game(tmp_path):
-    """MSU's EnumSetting.flagDeserialize: a saved text that is not in its list becomes the first entry."""
+def test_an_unknown_choice_stays_as_it_is(tmp_path):
+    """A text of another Legends. The game keeps it too (MSU's importPersistentSettings), so no value of the list is right:
+    the field shows the text, and the check before a search names the values that it can have."""
     tree = {"mod_legends": {"GenderEquality": "Sometimes", "CommanderAvatarGender": 3}}
     path = write(tmp_path, file_bytes(tree))
-    assert M.read_options(legends_options.recruit_options("19.4.22"), path) == {"GenderEquality": "Disabled"}
+    options = legends_options.recruit_options("19.4.22")
+    read = M.read_options(options, path)
+    assert read == {"GenderEquality": "Sometimes"}
+    assert mod_options.values(mod_options.saved_texts(read, options), options) == (
+        None, ["Battle Sisters must be Disabled, Enabled or Enabled (Cosmetic)."])
     assert M.read_options(legends_options.recruit_options("20.0.9"), path) == {}
 
 

@@ -43,6 +43,30 @@ local settings = {
 };
 ::World.State.m.CampaignSettings = settings;
 """
+# Sets a Mod Option to a value that its page in the game offers. MSU itself takes any text and any number, and then the
+# game does something else without a word. vargv: the id of the mod, the id of the setting, the value.
+_SET_OPTION = """
+local setting = ::getModSetting(vargv[0], vargv[1]), value = vargv[2], offered = null;
+if ("Array" in setting)
+{
+    if (setting.Array.find(value) == null)
+    {
+        offered = "";
+        foreach (one in setting.Array) offered += (offered == "" ? "" : ", ") + one;
+    }
+}
+else if ("Min" in setting)
+{
+    if ((typeof value != "integer" && typeof value != "float") || value < setting.Min || value > setting.Max)
+        offered = setting.Min + " to " + setting.Max;
+}
+else if (typeof setting.getValue() == "bool" && typeof value != "bool")
+{
+    offered = "true, false";
+}
+if (offered != null) throw "its values are: " + offered;
+setting.set(value);
+"""
 # Legends' black-market counter before a map run (Lab.world_map's blackmarket); a game without it is left alone
 _BLACKMARKET = """
 if ("Buildings" in ::Const.World && "Blackmarket" in ::Const.World.Buildings)
@@ -294,12 +318,12 @@ class Lab:
     def set_mod_setting(self, mod_id, setting, value):
         """Set an MSU mod setting (the in-game "Mod Options"), e.g.
         ("mod_legends", "GenderEquality", "Disabled"). A player's own choices there are
-        part of what decides a roster; the lab starts from the mods' defaults."""
+        part of what decides a roster; the lab starts from the mods' defaults. A value that the
+        page in the game does not offer is a LabError."""
         if "getModSetting" not in self.eng.root.d:
             raise LabError("this profile has no mod settings (MSU is not loaded)")
         try:
-            self.eng.vm.compile("::getModSetting(vargv[0], vargv[1]).set(vargv[2]);", "lab_set").invoke(
-                self.eng.root, (mod_id, setting, value))
+            self.eng.vm.compile(_SET_OPTION, "lab_set").invoke(self.eng.root, (mod_id, setting, value))
         except SqError as e:
             del self.eng.vm.stack[:]
             raise LabError("mod setting %s:%s = %r: %s. If you changed the mods, start BB Reroll again."

@@ -106,10 +106,10 @@ def parse(data):
 
 def read_options(options, path=None):
     """The values the player saved for these options (legends_options), as {key: value}: numbers as int (a whole float
-    too), yes / no as bool, choices as text (a text the option does not have is its first one, as in the game). An option
-    the file does not hold, and a value of another kind, is left out. None when the file is missing or unreadable or
-    holds no mod_legends settings. The default path is the player's own save file. Never raises: the GUI starts with
-    it."""
+    too), yes / no as bool, choices as text. A text that the option does not have (one of another Legends) comes back as
+    it is: the game keeps it too, until a campaign is loaded, so no value of the list is right. An option the file does
+    not hold, and a value of another kind, is left out. None when the file is missing or unreadable or holds no
+    mod_legends settings. The default path is the player's own save file. Never raises: the GUI starts with it."""
     try:
         if path is None:
             path = settings_path()
@@ -124,7 +124,7 @@ def read_options(options, path=None):
         value = settings.get(option.key)
         if option.kind == CHOICE:
             if isinstance(value, str):
-                out[option.key] = value if value in option.choices else option.choices[0]
+                out[option.key] = value
         elif option.kind == YES_NO:
             if isinstance(value, bool):
                 out[option.key] = value

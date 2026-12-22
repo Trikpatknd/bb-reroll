@@ -1209,8 +1209,8 @@ def main(argv=None):
                     help="map condition: at least N towns of a type (repeatable); types: city_state, military "
                          "(strongholds), size1 (villages), size2 (towns), size3 (cities)")
     ap.add_argument("--mod-setting", action="append", default=[], metavar="MOD:SETTING=VALUE",
-                    help="a Mod Options value that differs from the mod's default, e.g. mod_legends:GenderEquality=Disabled; "
-                         "also the Map Options, e.g. mod_legends:Settlements=24")
+                    help="a Mod Options value that differs from the mod's default (repeatable), e.g. mod_legends:Settlements=24 "
+                         "or mod_legends:StackCitadels=true; README.md lists the keys and the values for the brothers and the map")
     ap.add_argument("--count", type=int, default=1, help="stop after this many matches (default 1)")
     ap.add_argument("--near", action="store_true", help="print the nearest seed so far and how it differs, while no seed matches")
     ap.add_argument("--near-seeds", type=int, default=None, metavar="N",

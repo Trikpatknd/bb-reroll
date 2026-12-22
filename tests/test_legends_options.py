@@ -105,7 +105,60 @@ def test_a_game_without_legends_has_no_version(data):
     assert (found["legends"], found["legends_version"], found["legends_settings"]) == (False, None, None)
 
 
+@pytest.mark.core
+def test_the_examples_in_the_help_are_right_for_each_legends(capsys):
+    import contextlib
+    import re
+
+    from bbseed import search
+    with contextlib.suppress(SystemExit):
+        search.main(["--help"])
+    examples = re.findall(r"mod_legends:(\w+)=(\w+)", capsys.readouterr().out)
+    assert examples
+    for version in ("19.4.22", "20.0.9"):
+        options = {option.key: option for option in L.map_options(version) + L.recruit_options(version)}
+        for key, value in examples:
+            assert key in options, "Legends %s has no option %s" % (version, key)
+            option, value = options[key], search._value(value)
+            assert (option.low <= value <= option.high if option.kind == L.NUMBER else
+                    value in option.choices if option.kind == L.CHOICE else isinstance(value, bool)), (key, value)
+
+
 # ------------------------------------------------------------------ against the game
+@pytest.mark.dirty
+@pytest.mark.parametrize("key, wrong, values", [
+    ("GenderEquality", "enabled", "Disabled, Enabled, Enabled (Cosmetic)"),
+    ("Settlements", 28, "19 to 27"),
+    ("Settlements", 18, "19 to 27"),
+    ("Settlements", "many", "19 to 27"),
+    ("StackCitadels", "yes", "true, false"),
+])
+def test_an_option_takes_only_the_values_that_the_game_offers(legends_lab, key, wrong, values):
+    """MSU takes each value, and the game then does something else without a word: other brothers or another map."""
+    from bbseed.lab import LabError
+    before = legends_lab.get_mod_setting("mod_legends", key)
+    with pytest.raises(LabError) as error:
+        legends_lab.set_mod_setting("mod_legends", key, wrong)
+    assert str(error.value).startswith("mod setting mod_legends:%s = %r: its values are: %s. " % (key, wrong, values))
+    assert legends_lab.get_mod_setting("mod_legends", key) == before
+
+
+@pytest.mark.core
+def test_an_option_takes_each_value_that_the_game_offers(legends_lab):
+    from bbseed.sq.runtime import tostring
+    before = {key: legends_lab.get_mod_setting("mod_legends", key) for key in ("GenderEquality", "Settlements", "StackCitadels")}
+    try:
+        for key, values in (("GenderEquality", ("Disabled", "Enabled (Cosmetic)")), ("Settlements", (19, 27)),
+                            ("StackCitadels", (True, False))):
+            for value in values:
+                legends_lab.set_mod_setting("mod_legends", key, value)
+                found = legends_lab.get_mod_setting("mod_legends", key)
+                assert (tostring(found) if isinstance(value, str) else found) == value
+    finally:
+        for key, value in before.items():
+            legends_lab.set_mod_setting("mod_legends", key, value)
+
+
 _SETTING = """
 local s = ::Legends.Mod.ModSettings.getSetting(vargv[0]);
 return [s.Type, s.getName(), s.BaseValue, "Min" in s ? s.Min : null, "Max" in s ? s.Max : null, "Step" in s ? s.Step : null,
