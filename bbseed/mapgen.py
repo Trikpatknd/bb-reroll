@@ -729,15 +729,18 @@ def other_mods(mods):
 # right one (verified_setup(exact=True)). The ids are those the mods register (Lab.info()["mods"]).
 VERIFIED_MOD_VERSIONS = {"mod_msu": "1.9.0", "mod_modern_hooks": "0.6.0", "mod_legends_assets": "19.4.3"}
 # Other versions with the same campaign start (SAME_START_LEGENDS): Legends 19.4.23 needs its assets 19.4.23, whose one
-# script registers that version and nothing else (the asset file names are the same as in 19.4.3).
-SAME_START_MOD_VERSIONS = {"mod_legends_assets": ("19.4.23",)}
+# script registers that version and nothing else (the asset file names are the same as in 19.4.3). Modern Hooks 0.7.0
+# changes an error text and scripts of the user interface (bb_seedlab MODLOG "LEGENDS 20": the same rosters and maps).
+SAME_START_MOD_VERSIONS = {"mod_legends_assets": ("19.4.23",), "mod_modern_hooks": ("0.7.0",)}
 
 
 DESERTERS_UNVERIFIED = ("Deserters need the world map. BB Reroll checked the maps for only two setups. "
-                        "One is Legends 19.4.22 or 19.4.23 with its mods: Legends assets %(mod_legends_assets)s or "
-                        "19.4.23, MSU %(mod_msu)s and Modern Hooks %(mod_modern_hooks)s. "
+                        "One is Legends 19.4.22 or 19.4.23 with its mods: Legends assets %(mod_legends_assets)s, "
+                        "MSU %(mod_msu)s and Modern Hooks %(mod_modern_hooks)s. "
                         "The other is the base game with all DLCs and no mods. Both use game version 1.5.2.3. "
-                        "This game setup is not one of them." % VERIFIED_MOD_VERSIONS)
+                        "This game setup is not one of them."
+                        % {mod: " or ".join((version,) + SAME_START_MOD_VERSIONS.get(mod, ()))
+                           for mod, version in VERIFIED_MOD_VERSIONS.items()})
 
 
 def wrong_mod_versions(mods):

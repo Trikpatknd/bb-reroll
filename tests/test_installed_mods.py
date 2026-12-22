@@ -125,6 +125,22 @@ def test_legends_19_4_23_with_its_assets_is_a_verified_setup():
     assert mapgen.verified_setup("1.5.2.3", "19.4.24", mods, True) is False, "a version nobody checked"
 
 
+@pytest.mark.core
+def test_modern_hooks_0_7_0_counts_as_checked():
+    """0.7.0 changes an error text and the scripts of the user interface: the lab made the same 340 rosters and 12 maps with
+    it (bb_seedlab MODLOG "LEGENDS 20"). A player who updates Modern Hooks keeps Deserters."""
+    mods = _legends_mods(mod_modern_hooks="0.7.0")
+    assert mapgen.wrong_mod_versions(mods) == []
+    assert mapgen.verified_setup("1.5.2.3", "19.4.22", mods, True, exact=True) is True
+    assert mapgen.wrong_mod_versions(_legends_mods(mod_modern_hooks="0.8.0")) == ["mod_modern_hooks 0.8.0"]
+
+
+@pytest.mark.core
+def test_the_deserters_text_names_every_checked_version():
+    for text in ("Legends 19.4.22 or 19.4.23", "Legends assets 19.4.3 or 19.4.23", "MSU 1.9.0 and", "Modern Hooks 0.6.0 or 0.7.0"):
+        assert text in mapgen.DESERTERS_UNVERIFIED
+
+
 @pytest.mark.dirty
 def test_exact_verified_setup_needs_every_checked_mod_and_skips_zip_names():
     without_hooks = [m for m in _legends_mods() if m["id"] != "mod_modern_hooks"]
