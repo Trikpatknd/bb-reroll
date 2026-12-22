@@ -231,8 +231,11 @@ class World:
         def die(this):
             """The entity leaves the map: its script's onFinish() runs (it frees the tile, location.onFinish:
             IsOccupied = false, and unregisters itself). Reached on the map's path: settlement.buildAttachedLocation
-            kills an attached location whose onBuild() fails (~12 per map in the bench), and the next try may pick
-            the same tile. UNVERIFIED (Task 7): that the engine runs onFinish at once, not at the end of the frame."""
+            kills an attached location whose onBuild() fails, and the next try may pick the same tile. With Legends 20
+            that is a town at a lake, whose harbor never fits: 100-350 times on 1 map in 6 (5 of 32 seeds); on 36
+            checked maps of Legends 19 and the base game it never happens, so no game log shows it. onFinish at once is
+            read from the GOG exe: die() 0x53f8f0 takes the entity out of its layer (0x55a0c0) and drops the last
+            reference, and the destructor 0x4e6fd0 begins with the script's onFinish."""
             st = _state(this)
             if not st.alive:
                 return

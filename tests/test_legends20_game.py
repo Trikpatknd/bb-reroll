@@ -52,6 +52,21 @@ def test_a_mod_option_of_the_other_legends_says_what_to_do(legends20_lab):
         legends20_lab.set_mod_setting("mod_legends", "GenderEquality", "Enabled")
 
 
+@pytest.mark.edge
+def test_the_noble_origin_needs_no_function_that_legends_will_remove(legends20_lab):
+    """The lab puts the tabards on the Noble origin's brothers itself (they add resolve). Legends 20 says that the
+    function it took for that, Const.World.Common.pickLegendArmor, will be removed."""
+    from bbseed.sq import runtime as R
+    common = R.get(R.get(R.get(legends20_lab.lab.eng.root, "Const"), "World"), "Common")
+    brothers = legends20_lab.roster("1234567890", "legends_noble_scenario", fresh=False)
+    old = common.d["pickLegendArmor"]
+    common.d["pickLegendArmor"] = None
+    try:
+        assert legends20_lab.roster("1234567890", "legends_noble_scenario", fresh=False) == brothers
+    finally:
+        common.d["pickLegendArmor"] = old
+
+
 @pytest.mark.core
 @pytest.mark.slow
 def test_recording_the_rolls_and_the_stars_changes_no_brother(legends20_lab, watched_lab):

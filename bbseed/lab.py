@@ -209,10 +209,12 @@ def installed_mods(registered, zip_names):
 #   Found by the in-game batch of 2026-10-13: everything matched except resolve, 3 lower in the lab.
 _POST_SPAWN = {
     "legends_noble_scenario": """
+// Legends 20 has the armor picker in ::Legends.Items and will remove the old one, the only one of Legends 19
+local items = "Items" in ::Legends && "pickLegendArmor" in ::Legends.Items ? ::Legends.Items : ::Const.World.Common;
 foreach (bro in ::World.getPlayerRoster().getAll())
 {
     local armor = bro.getItems().getItemAtSlot(::Const.ItemSlot.Body);
-    local tabard = ::Const.World.Common.pickLegendArmor([[0, ""], [1, "tabard/legend_armor_tabard_noble"]]);
+    local tabard = items.pickLegendArmor([[0, ""], [1, "tabard/legend_armor_tabard_noble"]]);
     if (tabard != null && armor != null)
     {
         tabard.setVariant(1);      // the house banner: looks only, depends on the map
